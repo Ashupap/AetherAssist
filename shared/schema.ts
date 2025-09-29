@@ -1,0 +1,212 @@
+import { sql } from 'drizzle-orm';
+import {
+  index,
+  jsonb,
+  pgTable,
+  timestamp,
+  varchar,
+  text,
+  integer,
+  boolean,
+  serial,
+} from "drizzle-orm/pg-core";
+import { relations } from "drizzle-orm";
+import { createInsertSchema } from "drizzle-zod";
+import { z } from "zod";
+
+// Session storage table for Replit Auth
+export const sessions = pgTable(
+  "sessions",
+  {
+    sid: varchar("sid").primaryKey(),
+    sess: jsonb("sess").notNull(),
+    expire: timestamp("expire").notNull(),
+  },
+  (table) => [index("IDX_session_expire").on(table.expire)],
+);
+
+// User storage table for Replit Auth
+export const users = pgTable("users", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  email: varchar("email").unique(),
+  firstName: varchar("first_name"),
+  lastName: varchar("last_name"),
+  profileImageUrl: varchar("profile_image_url"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Chatbots table
+export const chatbots = pgTable("chatbots", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: varchar("name").notNull(),
+  description: text("description"),
+  personality: text("personality").default("helpful and friendly"),
+  welcomeMessage: text("welcome_message").default("Hello! How can I help you today?"),
+  isActive: boolean("is_active").default(true),
+  widgetSettings: jsonb("widget_settings").default({}),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Conversation flows table
+export const conversationFlows = pgTable("conversation_flows", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  chatbotId: varchar("chatbot_id").notNull().references(() => chatbots.id, { onDelete: 'cascade' }),
+  name: varchar("name").notNull(),
+  template: varchar("template").notNull(), // faq, order_support, troubleshooting, appointment
+  flowData: jsonb("flow_data").notNull(),
+  isActive: boolean("is_active").default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// Knowledge base articles table
+export const knowledgeBaseArticles = pgTable("knowledge_base_articles", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: 'cascade' }),
+  title: varchar("title").notNull(),
+  content: text("content").notNull(),
+  category: varchar("category").notNull(),
+  status: varchar("status").default("active"), // active, draft, archived
+  tags: text("tags").array(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Conversations table
+export const conversations = pgTable("conversations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  chatbotId: varchar("chatbot_id").notNull().references(() => chatbots.id, { onDelete: 'cascade' }),
+  customerName: varchar("customer_name"),
+  customerEmail: varchar("customer_email"),
+  status: varchar("status").default("active"), // active, resolved, escalated
+  startedAt: timestamp("started_at").defaultNow(),
+  endedAt: timestamp("ended_at"),
+  satisfaction: integer("satisfaction"), // 1-5 rating
+  duration: integer("duration"), // in seconds
+});
+
+// Messages table
+export const messages = pgTable("messages", {
+  id: serial("id").primaryKey(),
+  conversationId: varchar("conversation_id").notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+  sender: varchar("sender").notNull(), // 'bot' or 'customer'
+  content: text("content").notNull(),
+  timestamp: timestamp("timestamp").defaultNow(),
+});
+
+// Escalations table
+export const escalations = pgTable("escalations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  conversationId: varchar("conversation_id").notNull().references(() => conversations.id),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  title: varchar("title").notNull(),
+  description: text("description"),
+  priority: varchar("priority").default("medium"), // low, medium, high, urgent
+  status: varchar("status").default("pending"), // pending, in_progress, resolved
+  createdAt: timestamp("created_at").defaultNow(),
+  resolvedAt: timestamp("resolved_at"),
+});
+
+// Relations
+export const usersRelations = relations(users, ({ many }) => ({
+  chatbots: many(chatbots),
+  knowledgeBaseArticles: many(knowledgeBaseArticles),
+  escalations: many(escalations),
+}));
+
+export const chatbotsRelations = relations(chatbots, ({ one, many }) => ({
+  user: one(users, {
+    fields: [chatbots.userId],
+    references: [users.id],
+  }),
+  conversationFlows: many(conversationFlows),
+  conversations: many(conversations),
+}));
+
+export const conversationFlowsRelations = relations(conversationFlows, ({ one }) => ({
+  chatbot: one(chatbots, {
+    fields: [conversationFlows.chatbotId],
+    references: [chatbots.id],
+  }),
+}));
+
+export const conversationsRelations = relations(conversations, ({ one, many }) => ({
+  chatbot: one(chatbots, {
+    fields: [conversations.chatbotId],
+    references: [chatbots.id],
+  }),
+  messages: many(messages),
+  escalation: one(escalations, {
+    fields: [conversations.id],
+    references: [escalations.conversationId],
+  }),
+}));
+
+export const messagesRelations = relations(messages, ({ one }) => ({
+  conversation: one(conversations, {
+    fields: [messages.conversationId],
+    references: [conversations.id],
+  }),
+}));
+
+export const escalationsRelations = relations(escalations, ({ one }) => ({
+  conversation: one(conversations, {
+    fields: [escalations.conversationId],
+    references: [conversations.id],
+  }),
+  user: one(users, {
+    fields: [escalations.userId],
+    references: [users.id],
+  }),
+}));
+
+// Insert schemas
+export const insertChatbotSchema = createInsertSchema(chatbots).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertConversationFlowSchema = createInsertSchema(conversationFlows).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertKnowledgeBaseArticleSchema = createInsertSchema(knowledgeBaseArticles).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertConversationSchema = createInsertSchema(conversations).omit({
+  id: true,
+  startedAt: true,
+});
+
+export const insertMessageSchema = createInsertSchema(messages).omit({
+  id: true,
+  timestamp: true,
+});
+
+export const insertEscalationSchema = createInsertSchema(escalations).omit({
+  id: true,
+  createdAt: true,
+});
+
+// Types
+export type UpsertUser = typeof users.$inferInsert;
+export type User = typeof users.$inferSelect;
+export type InsertChatbot = z.infer<typeof insertChatbotSchema>;
+export type Chatbot = typeof chatbots.$inferSelect;
+export type InsertConversationFlow = z.infer<typeof insertConversationFlowSchema>;
+export type ConversationFlow = typeof conversationFlows.$inferSelect;
+export type InsertKnowledgeBaseArticle = z.infer<typeof insertKnowledgeBaseArticleSchema>;
+export type KnowledgeBaseArticle = typeof knowledgeBaseArticles.$inferSelect;
+export type InsertConversation = z.infer<typeof insertConversationSchema>;
+export type Conversation = typeof conversations.$inferSelect;
+export type InsertMessage = z.infer<typeof insertMessageSchema>;
+export type Message = typeof messages.$inferSelect;
+export type InsertEscalation = z.infer<typeof insertEscalationSchema>;
+export type Escalation = typeof escalations.$inferSelect;

@@ -1,0 +1,341 @@
+import type { Express } from "express";
+import { createServer, type Server } from "http";
+import { WebSocketServer, WebSocket } from "ws";
+import { storage } from "./storage";
+import { setupAuth, isAuthenticated } from "./replitAuth";
+import { generateChatResponse, analyzeSentiment, extractKnowledgeFromDocument } from "./openai";
+import {
+  insertChatbotSchema,
+  insertConversationFlowSchema,
+  insertKnowledgeBaseArticleSchema,
+  insertConversationSchema,
+  insertMessageSchema,
+  insertEscalationSchema,
+} from "@shared/schema";
+
+export async function registerRoutes(app: Express): Promise<Server> {
+  // Auth middleware
+  await setupAuth(app);
+
+  // Auth routes
+  app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      res.json(user);
+    } catch (error) {
+      console.error("Error fetching user:", error);
+      res.status(500).json({ message: "Failed to fetch user" });
+    }
+  });
+
+  // Chatbot routes
+  app.get('/api/chatbots', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const chatbots = await storage.getUserChatbots(userId);
+      res.json(chatbots);
+    } catch (error) {
+      console.error("Error fetching chatbots:", error);
+      res.status(500).json({ message: "Failed to fetch chatbots" });
+    }
+  });
+
+  app.post('/api/chatbots', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const chatbotData = insertChatbotSchema.parse({ ...req.body, userId });
+      const chatbot = await storage.createChatbot(chatbotData);
+      res.json(chatbot);
+    } catch (error) {
+      console.error("Error creating chatbot:", error);
+      res.status(500).json({ message: "Failed to create chatbot" });
+    }
+  });
+
+  app.get('/api/chatbots/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const chatbot = await storage.getChatbot(req.params.id);
+      if (!chatbot) {
+        return res.status(404).json({ message: "Chatbot not found" });
+      }
+      res.json(chatbot);
+    } catch (error) {
+      console.error("Error fetching chatbot:", error);
+      res.status(500).json({ message: "Failed to fetch chatbot" });
+    }
+  });
+
+  app.put('/api/chatbots/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const updates = req.body;
+      const chatbot = await storage.updateChatbot(req.params.id, updates);
+      res.json(chatbot);
+    } catch (error) {
+      console.error("Error updating chatbot:", error);
+      res.status(500).json({ message: "Failed to update chatbot" });
+    }
+  });
+
+  app.delete('/api/chatbots/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      await storage.deleteChatbot(req.params.id);
+      res.json({ message: "Chatbot deleted" });
+    } catch (error) {
+      console.error("Error deleting chatbot:", error);
+      res.status(500).json({ message: "Failed to delete chatbot" });
+    }
+  });
+
+  // Conversation flow routes
+  app.get('/api/chatbots/:id/flows', isAuthenticated, async (req: any, res) => {
+    try {
+      const flows = await storage.getChatbotFlows(req.params.id);
+      res.json(flows);
+    } catch (error) {
+      console.error("Error fetching flows:", error);
+      res.status(500).json({ message: "Failed to fetch flows" });
+    }
+  });
+
+  app.post('/api/conversation-flows', isAuthenticated, async (req: any, res) => {
+    try {
+      const flowData = insertConversationFlowSchema.parse(req.body);
+      const flow = await storage.createConversationFlow(flowData);
+      res.json(flow);
+    } catch (error) {
+      console.error("Error creating flow:", error);
+      res.status(500).json({ message: "Failed to create flow" });
+    }
+  });
+
+  // Knowledge base routes
+  app.get('/api/knowledge-base', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const articles = await storage.getUserKnowledgeBaseArticles(userId);
+      res.json(articles);
+    } catch (error) {
+      console.error("Error fetching knowledge base:", error);
+      res.status(500).json({ message: "Failed to fetch knowledge base" });
+    }
+  });
+
+  app.post('/api/knowledge-base', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const articleData = insertKnowledgeBaseArticleSchema.parse({ ...req.body, userId });
+      const article = await storage.createKnowledgeBaseArticle(articleData);
+      res.json(article);
+    } catch (error) {
+      console.error("Error creating article:", error);
+      res.status(500).json({ message: "Failed to create article" });
+    }
+  });
+
+  app.post('/api/knowledge-base/extract', isAuthenticated, async (req: any, res) => {
+    try {
+      const { content } = req.body;
+      const extracted = await extractKnowledgeFromDocument(content);
+      res.json(extracted);
+    } catch (error) {
+      console.error("Error extracting knowledge:", error);
+      res.status(500).json({ message: "Failed to extract knowledge" });
+    }
+  });
+
+  // Conversation routes
+  app.get('/api/conversations', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const conversations = await storage.getUserConversations(userId);
+      res.json(conversations);
+    } catch (error) {
+      console.error("Error fetching conversations:", error);
+      res.status(500).json({ message: "Failed to fetch conversations" });
+    }
+  });
+
+  app.get('/api/conversations/:id/messages', isAuthenticated, async (req: any, res) => {
+    try {
+      const messages = await storage.getConversationMessages(req.params.id);
+      res.json(messages);
+    } catch (error) {
+      console.error("Error fetching messages:", error);
+      res.status(500).json({ message: "Failed to fetch messages" });
+    }
+  });
+
+  // Escalation routes
+  app.get('/api/escalations', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const escalations = await storage.getUserEscalations(userId);
+      res.json(escalations);
+    } catch (error) {
+      console.error("Error fetching escalations:", error);
+      res.status(500).json({ message: "Failed to fetch escalations" });
+    }
+  });
+
+  app.post('/api/escalations', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const escalationData = insertEscalationSchema.parse({ ...req.body, userId });
+      const escalation = await storage.createEscalation(escalationData);
+      res.json(escalation);
+    } catch (error) {
+      console.error("Error creating escalation:", error);
+      res.status(500).json({ message: "Failed to create escalation" });
+    }
+  });
+
+  // Analytics routes
+  app.get('/api/chatbots/:id/stats', isAuthenticated, async (req: any, res) => {
+    try {
+      const stats = await storage.getChatbotStats(req.params.id);
+      res.json(stats);
+    } catch (error) {
+      console.error("Error fetching stats:", error);
+      res.status(500).json({ message: "Failed to fetch stats" });
+    }
+  });
+
+  // Public chat widget API (no auth required)
+  app.post('/api/chat/:chatbotId', async (req, res) => {
+    try {
+      const { message, conversationId } = req.body;
+      const chatbotId = req.params.chatbotId;
+      
+      // Get chatbot configuration
+      const chatbot = await storage.getChatbot(chatbotId);
+      if (!chatbot || !chatbot.isActive) {
+        return res.status(404).json({ message: "Chatbot not found or inactive" });
+      }
+
+      // Get or create conversation
+      let conversation;
+      if (conversationId) {
+        conversation = await storage.getConversation(conversationId);
+      } else {
+        conversation = await storage.createConversation({
+          chatbotId,
+          customerName: req.body.customerName || 'Anonymous',
+          customerEmail: req.body.customerEmail,
+        });
+      }
+
+      if (!conversation) {
+        return res.status(400).json({ message: "Invalid conversation" });
+      }
+
+      // Save customer message
+      await storage.createMessage({
+        conversationId: conversation.id,
+        sender: 'customer',
+        content: message,
+      });
+
+      // Get conversation history
+      const messages = await storage.getConversationMessages(conversation.id);
+      const context = messages.slice(-10).map(msg => ({
+        role: msg.sender === 'customer' ? 'user' : 'assistant' as const,
+        content: msg.content,
+      }));
+
+      // Get knowledge base
+      const userId = chatbot.userId;
+      const knowledgeBase = await storage.getUserKnowledgeBaseArticles(userId);
+      const knowledgeBaseContent = knowledgeBase
+        .filter(article => article.status === 'active')
+        .map(article => `${article.title}: ${article.content}`);
+
+      // Generate AI response
+      const personality = {
+        tone: chatbot.personality || 'helpful and friendly',
+        style: 'professional',
+        helpfulness: 'very helpful',
+        formality: 'moderately formal',
+      };
+
+      const aiResponse = await generateChatResponse(
+        message,
+        context,
+        knowledgeBaseContent,
+        personality
+      );
+
+      // Save bot response
+      await storage.createMessage({
+        conversationId: conversation.id,
+        sender: 'bot',
+        content: aiResponse.response,
+      });
+
+      // Check if escalation is needed
+      if (aiResponse.needsEscalation || aiResponse.confidence < 0.3) {
+        await storage.createEscalation({
+          conversationId: conversation.id,
+          userId: chatbot.userId,
+          title: `Low confidence response - ${message.substring(0, 50)}...`,
+          description: `Customer message: ${message}\nBot confidence: ${aiResponse.confidence}`,
+          priority: 'medium',
+        });
+
+        // Update conversation status
+        await storage.updateConversation(conversation.id, { status: 'escalated' });
+      }
+
+      res.json({
+        response: aiResponse.response,
+        conversationId: conversation.id,
+        needsEscalation: aiResponse.needsEscalation,
+        confidence: aiResponse.confidence,
+      });
+    } catch (error) {
+      console.error("Chat error:", error);
+      res.status(500).json({ message: "Chat service error" });
+    }
+  });
+
+  const httpServer = createServer(app);
+
+  // WebSocket server for real-time chat
+  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+
+  wss.on('connection', (ws: WebSocket, req) => {
+    console.log('WebSocket connection established');
+
+    ws.on('message', async (data) => {
+      try {
+        const message = JSON.parse(data.toString());
+        
+        if (message.type === 'join') {
+          // Join conversation room
+          (ws as any).conversationId = message.conversationId;
+        } else if (message.type === 'chat') {
+          // Handle chat message
+          const { chatbotId, content, conversationId } = message;
+          
+          // Process the message (similar to the POST endpoint)
+          // Broadcast response to all clients in the conversation
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+              type: 'response',
+              content: 'This is a real-time response', // Would be AI response
+              conversationId,
+            }));
+          }
+        }
+      } catch (error) {
+        console.error('WebSocket message error:', error);
+      }
+    });
+
+    ws.on('close', () => {
+      console.log('WebSocket connection closed');
+    });
+  });
+
+  return httpServer;
+}
