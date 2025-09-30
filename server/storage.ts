@@ -71,6 +71,7 @@ export interface IStorage {
   createConversation(conversation: InsertConversation): Promise<Conversation>;
   updateConversation(id: string, updates: Partial<InsertConversation>): Promise<Conversation>;
   getConversation(id: string): Promise<Conversation | undefined>;
+  getConversationByPhone(chatbotId: string, customerPhone: string): Promise<Conversation | undefined>;
   
   // Message operations
   getConversationMessages(conversationId: string): Promise<Message[]>;
@@ -276,6 +277,19 @@ export class DatabaseStorage implements IStorage {
 
   async getConversation(id: string): Promise<Conversation | undefined> {
     const [conversation] = await db.select().from(conversations).where(eq(conversations.id, id));
+    return conversation;
+  }
+
+  async getConversationByPhone(chatbotId: string, customerPhone: string): Promise<Conversation | undefined> {
+    const [conversation] = await db.select().from(conversations)
+      .where(
+        and(
+          eq(conversations.chatbotId, chatbotId),
+          eq(conversations.customerName, customerPhone)
+        )
+      )
+      .orderBy(desc(conversations.startedAt))
+      .limit(1);
     return conversation;
   }
 

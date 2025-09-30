@@ -160,6 +160,33 @@ Preferred communication style: Simple, everyday language.
 
 **Error Handling**: Email failures are logged but don't block escalation creation or updates. The system operates normally even without email configuration.
 
+### WhatsApp Integration
+
+**Service Provider**: Twilio WhatsApp Business API for multi-channel messaging support.
+
+**Configuration**: Environment variable-based setup:
+- `TWILIO_ACCOUNT_SID`: Twilio account identifier
+- `TWILIO_AUTH_TOKEN`: Authentication token for API calls
+- `TWILIO_WHATSAPP_NUMBER`: WhatsApp Business phone number (format: +1234567890)
+
+**Webhook Endpoint**: `/api/whatsapp/webhook/:chatbotId` receives incoming WhatsApp messages from Twilio.
+
+**Message Flow**:
+- **Incoming Messages**: Parsed from Twilio webhook, customer identified by phone number
+- **Conversation Management**: Lookup or create conversations based on chatbot ID and customer phone
+- **Full NLP Pipeline**: Language detection, translation, sentiment analysis, entity extraction
+- **AI Response Generation**: Context-aware responses using knowledge base and personality settings
+- **Outbound Messages**: Sent via Twilio API with translation to customer's language
+
+**Features Supported**:
+- Text messages with automatic language translation
+- Sentiment tracking and entity extraction from WhatsApp conversations
+- Automated workflow triggers based on message content
+- Escalation creation for low-confidence responses
+- Email notifications for WhatsApp-originated escalations
+
+**Future Enhancements**: Twilio signature verification, async processing for webhook reliability, media message support.
+
 ## External Dependencies
 
 ### Third-Party Services

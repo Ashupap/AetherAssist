@@ -6,6 +6,7 @@ import { setupAuth, isAuthenticated } from "./replitAuth";
 import { generateChatResponse, analyzeSentiment, extractKnowledgeFromDocument, extractEntities, detectLanguage, translateText } from "./openai";
 import { executeWorkflows } from "./workflowEngine";
 import { sendEscalationEmail, sendEscalationStatusUpdateEmail } from "./emailService";
+import { parseWhatsAppWebhook, sendWhatsAppMessage } from "./whatsappService";
 import {
   insertChatbotSchema,
   insertConversationFlowSchema,
@@ -450,6 +451,161 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Chat error:", error);
       res.status(500).json({ message: "Chat service error" });
+    }
+  });
+
+  // WhatsApp webhook (no auth required - validated by Twilio)
+  app.post('/api/whatsapp/webhook/:chatbotId', async (req, res) => {
+    try {
+      const chatbotId = req.params.chatbotId;
+      const webhookData = parseWhatsAppWebhook(req.body);
+      
+      if (!webhookData) {
+        return res.status(400).send('Invalid webhook data');
+      }
+
+      console.log('WhatsApp webhook received:', webhookData);
+
+      const chatbot = await storage.getChatbot(chatbotId);
+      if (!chatbot || !chatbot.isActive) {
+        return res.status(404).send('Chatbot not found or inactive');
+      }
+
+      const customerPhone = webhookData.From;
+      const message = webhookData.Body;
+
+      let conversation = await storage.getConversationByPhone(chatbotId, customerPhone);
+      
+      if (!conversation) {
+        conversation = await storage.createConversation({
+          chatbotId,
+          customerName: customerPhone,
+          customerEmail: null,
+        });
+      }
+
+      const detectedLang = await detectLanguage(message);
+      let translatedMessage = message;
+      let originalMessage = null;
+      
+      if (chatbot.autoTranslate && detectedLang !== chatbot.defaultLanguage) {
+        translatedMessage = await translateText(message, detectedLang, chatbot.defaultLanguage);
+        originalMessage = message;
+      }
+
+      const [sentimentAnalysis, entities] = await Promise.all([
+        analyzeSentiment(translatedMessage),
+        extractEntities(translatedMessage),
+      ]);
+      
+      const savedMessage = await storage.createMessage({
+        conversationId: conversation.id,
+        sender: 'customer',
+        content: translatedMessage,
+        originalContent: originalMessage,
+        detectedLanguage: detectedLang,
+        sentiment: sentimentAnalysis.rating,
+        sentimentConfidence: Math.round(sentimentAnalysis.confidence * 100),
+      });
+
+      const allEntities = [
+        ...entities.names.map(val => ({ type: 'name', value: val })),
+        ...entities.emails.map(val => ({ type: 'email', value: val })),
+        ...entities.phoneNumbers.map(val => ({ type: 'phone', value: val })),
+        ...entities.productIds.map(val => ({ type: 'product', value: val })),
+        ...entities.orderNumbers.map(val => ({ type: 'order', value: val })),
+        ...entities.organizations.map(val => ({ type: 'organization', value: val })),
+      ];
+
+      for (const entity of allEntities) {
+        await storage.createExtractedEntity({
+          conversationId: conversation.id,
+          messageId: savedMessage.id,
+          entityType: entity.type,
+          entityValue: entity.value,
+        });
+      }
+
+      const messages = await storage.getConversationMessages(conversation.id);
+      const context = messages.slice(-5).map(msg => ({
+        role: (msg.sender === 'customer' ? 'user' : 'assistant') as 'user' | 'assistant',
+        content: msg.content,
+      }));
+
+      const knowledgeBase = await storage.getUserKnowledgeBaseArticles(chatbot.userId);
+      const knowledgeBaseContent = knowledgeBase
+        .filter(article => article.status === 'active')
+        .map(article => `${article.title}: ${article.content}`);
+
+      const personality = {
+        tone: chatbot.personality || 'helpful and friendly',
+        style: 'professional',
+        helpfulness: 'very helpful',
+        formality: 'moderately formal',
+      };
+
+      const aiResponse = await generateChatResponse(
+        translatedMessage,
+        context,
+        knowledgeBaseContent,
+        personality
+      );
+
+      let botResponseText = aiResponse.response;
+      let botOriginalText = null;
+      
+      if (chatbot.autoTranslate && detectedLang !== chatbot.defaultLanguage) {
+        botOriginalText = aiResponse.response;
+        botResponseText = await translateText(aiResponse.response, chatbot.defaultLanguage, detectedLang);
+      }
+
+      await storage.createMessage({
+        conversationId: conversation.id,
+        sender: 'bot',
+        content: botResponseText,
+        originalContent: botOriginalText,
+        detectedLanguage: detectedLang,
+      });
+
+      await sendWhatsAppMessage(customerPhone, botResponseText);
+
+      await executeWorkflows({
+        conversationId: conversation.id,
+        message: savedMessage,
+        conversation,
+        sentiment: sentimentAnalysis.rating,
+        sentimentConfidence: sentimentAnalysis.confidence,
+        entities,
+      }, chatbot.userId);
+
+      if (aiResponse.needsEscalation || aiResponse.confidence < 0.3) {
+        const existingEscalations = await storage.getUserEscalations(chatbot.userId);
+        const hasOpenEscalation = existingEscalations.some(
+          esc => esc.conversationId === conversation.id && esc.status !== 'resolved'
+        );
+        
+        if (!hasOpenEscalation) {
+          const escalation = await storage.createEscalation({
+            conversationId: conversation.id,
+            userId: chatbot.userId,
+            title: `WhatsApp: Low confidence - ${message.substring(0, 50)}...`,
+            description: `WhatsApp customer (${customerPhone}): ${message}\nBot confidence: ${aiResponse.confidence}`,
+            priority: 'medium',
+          });
+          
+          const user = await storage.getUser(chatbot.userId);
+          if (user?.email) {
+            await sendEscalationEmail(escalation, conversation, chatbot, user.email);
+          }
+        }
+        
+        await storage.updateConversation(conversation.id, { status: 'escalated' });
+      }
+
+      res.status(200).send('OK');
+    } catch (error) {
+      console.error("WhatsApp webhook error:", error);
+      res.status(500).send('Internal server error');
     }
   });
 
