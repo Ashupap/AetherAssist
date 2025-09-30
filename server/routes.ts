@@ -6,7 +6,7 @@ import { setupAuth, isAuthenticated } from "./replitAuth";
 import { generateChatResponse, analyzeSentiment, extractKnowledgeFromDocument, extractEntities, detectLanguage, translateText } from "./openai";
 import { executeWorkflows } from "./workflowEngine";
 import { sendEscalationEmail, sendEscalationStatusUpdateEmail } from "./emailService";
-import { parseWhatsAppWebhook, sendWhatsAppMessage } from "./whatsappService";
+import { parseWhatsAppWebhook, sendWhatsAppMessage, verifyTwilioSignature } from "./whatsappService";
 import { parseMessengerWebhook, sendMessengerMessage, sendMessengerTypingIndicator, verifyMessengerWebhook } from "./messengerService";
 import {
   insertChatbotSchema,
@@ -459,6 +459,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/whatsapp/webhook/:chatbotId', async (req, res) => {
     try {
       const chatbotId = req.params.chatbotId;
+      
+      // Verify Twilio signature (required for security)
+      const twilioSignature = req.headers['x-twilio-signature'] as string;
+      if (!twilioSignature) {
+        console.log('WhatsApp webhook rejected: missing signature');
+        return res.status(403).send('Missing signature');
+      }
+      
+      const protocol = req.protocol;
+      const host = req.get('host');
+      const url = `${protocol}://${host}${req.originalUrl}`;
+      
+      const isValid = verifyTwilioSignature(twilioSignature, url, req.body);
+      if (!isValid) {
+        console.log('Invalid Twilio signature');
+        return res.status(403).send('Invalid signature');
+      }
+      
       const webhookData = parseWhatsAppWebhook(req.body);
       
       if (!webhookData) {

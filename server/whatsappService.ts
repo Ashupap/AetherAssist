@@ -1,4 +1,5 @@
 import type { Chatbot, Conversation, Message } from '@shared/schema';
+import { createHmac } from 'crypto';
 
 interface WhatsAppConfig {
   accountSid: string;
@@ -148,4 +149,35 @@ export function parseWhatsAppWebhook(body: any): WhatsAppWebhookMessage | null {
 
 export function isWhatsAppConfigured(): boolean {
   return getWhatsAppConfig() !== null;
+}
+
+export function verifyTwilioSignature(
+  signature: string,
+  url: string,
+  params: Record<string, any>
+): boolean {
+  const config = getWhatsAppConfig();
+  
+  if (!config) {
+    console.log('Cannot verify Twilio signature: WhatsApp not configured');
+    return false;
+  }
+
+  try {
+    const sortedKeys = Object.keys(params).sort();
+    let data = url;
+    
+    for (const key of sortedKeys) {
+      data += key + params[key];
+    }
+
+    const hmac = createHmac('sha1', config.authToken);
+    hmac.update(data);
+    const expectedSignature = hmac.digest('base64');
+
+    return signature === expectedSignature;
+  } catch (error) {
+    console.error('Error verifying Twilio signature:', error);
+    return false;
+  }
 }
