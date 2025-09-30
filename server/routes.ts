@@ -222,6 +222,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.get('/api/analytics/teams/:teamId/stats', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
+      if (!userRole) {
+        return res.status(403).json({ message: "Not a team member" });
+      }
+
+      const stats = await storage.getTeamStats(req.params.teamId);
+      res.json(stats);
+    } catch (error) {
+      console.error("Error fetching team stats:", error);
+      res.status(500).json({ message: "Failed to fetch team stats" });
+    }
+  });
+
   // Public chat widget API (no auth required)
   app.post('/api/chat/:chatbotId', async (req, res) => {
     try {
@@ -289,9 +305,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      // Get conversation history
+      // Get conversation history (last 5 messages for context)
       const messages = await storage.getConversationMessages(conversation.id);
-      const context = messages.slice(-10).map(msg => ({
+      const context = messages.slice(-5).map(msg => ({
         role: (msg.sender === 'customer' ? 'user' : 'assistant') as 'user' | 'assistant',
         content: msg.content,
       }));

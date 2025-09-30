@@ -108,6 +108,13 @@ export interface IStorage {
     resolutionRate: number;
     avgSatisfaction: number;
   }>;
+  getTeamStats(teamId: string): Promise<{
+    totalMembers: number;
+    totalChatbots: number;
+    totalConversations: number;
+    totalEscalations: number;
+    avgSentimentScore: number;
+  }>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -406,6 +413,70 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Analytics operations
+  async getTeamStats(teamId: string): Promise<{
+    totalMembers: number;
+    totalChatbots: number;
+    totalConversations: number;
+    totalEscalations: number;
+    avgSentimentScore: number;
+  }> {
+    const [membersResult] = await db
+      .select({ count: count() })
+      .from(teamMembers)
+      .where(eq(teamMembers.teamId, teamId));
+
+    const [chatbotsResult] = await db
+      .select({ count: count() })
+      .from(teamChatbots)
+      .where(eq(teamChatbots.teamId, teamId));
+
+    const teamChatbotIds = await db
+      .select({ chatbotId: teamChatbots.chatbotId })
+      .from(teamChatbots)
+      .where(eq(teamChatbots.teamId, teamId));
+
+    const chatbotIds = teamChatbotIds.map(tc => tc.chatbotId);
+
+    let totalConversations = 0;
+    let totalEscalations = 0;
+    let avgSentimentScore = 0;
+
+    if (chatbotIds.length > 0) {
+      // Aggregate across ALL team chatbots
+      for (const chatbotId of chatbotIds) {
+        const [conversationsResult] = await db
+          .select({ count: count() })
+          .from(conversations)
+          .where(eq(conversations.chatbotId, chatbotId));
+        totalConversations += conversationsResult?.count || 0;
+
+        const [escalationsResult] = await db
+          .select({ count: count() })
+          .from(escalations)
+          .innerJoin(conversations, eq(escalations.conversationId, conversations.id))
+          .where(eq(conversations.chatbotId, chatbotId));
+        totalEscalations += escalationsResult?.count || 0;
+      }
+
+      // Calculate average sentiment across all team chatbot conversations
+      const [sentimentResult] = await db
+        .select({ avg: avg(messages.sentiment) })
+        .from(messages)
+        .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+        .innerJoin(teamChatbots, eq(conversations.chatbotId, teamChatbots.chatbotId))
+        .where(eq(teamChatbots.teamId, teamId));
+      avgSentimentScore = Number(sentimentResult?.avg) || 0;
+    }
+
+    return {
+      totalMembers: membersResult?.count || 0,
+      totalChatbots: chatbotsResult?.count || 0,
+      totalConversations,
+      totalEscalations,
+      avgSentimentScore: Math.round(avgSentimentScore * 10) / 10,
+    };
+  }
+
   async getChatbotStats(chatbotId: string): Promise<{
     totalConversations: number;
     avgResponseTime: number;

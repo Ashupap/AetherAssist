@@ -66,8 +66,12 @@ Preferred communication style: Simple, everyday language.
 - `conversationFlows`: Customizable conversation workflows
 - `knowledgeBaseArticles`: Content for AI responses
 - `conversations`: Customer interaction sessions
-- `messages`: Individual chat messages
+- `messages`: Individual chat messages with sentiment and confidence scores
 - `escalations`: Cases requiring human intervention
+- `extractedEntities`: Named entities extracted from messages (names, emails, phones, products, orders, organizations)
+- `teams`: Team organizations with owner tracking
+- `teamMembers`: Junction table for team membership with role-based access (admin, manager, agent)
+- `teamChatbots`: Junction table for chatbot assignments to teams
 
 ### Authentication & Authorization
 
@@ -83,6 +87,14 @@ Preferred communication style: Simple, everyday language.
 
 **Session Security**: Session secret from environment variable; CSRF protection through httpOnly cookies.
 
+**Role-Based Access Control (RBAC)**: Team-based permission system with four roles:
+- **Owner**: Full control over team, can transfer ownership, delete team
+- **Admin**: Can manage team settings, add/remove members, assign chatbots
+- **Manager**: Can view team data and manage operational tasks
+- **Agent**: Read-only access to team resources
+
+**Permission Enforcement**: All team management endpoints validate user roles through `getUserTeamRole()` before allowing operations. Update operations use separate schemas that exclude privileged fields (e.g., `updateTeamSchema` omits `ownerId` to prevent privilege escalation).
+
 ### AI/NLP Integration
 
 **Provider**: OpenAI API for natural language processing capabilities.
@@ -91,14 +103,17 @@ Preferred communication style: Simple, everyday language.
 
 **Core Functions**:
 - `generateChatResponse`: Main chatbot response generation with context awareness, knowledge base integration, and personality customization
-- `analyzeSentiment`: Customer emotion detection (referenced but implementation not shown)
-- `extractKnowledgeFromDocument`: Document processing for knowledge base (referenced but implementation not shown)
+- `analyzeSentiment`: Analyzes customer message emotions, returns rating (1-5 scale) and confidence score (0-1). Integrated into chat flow and persisted with messages for analytics.
+- `extractEntities`: Named entity recognition extracting names, emails, phone numbers, product IDs, order numbers, and organizations from customer messages. Entities stored in `extractedEntities` table linked to conversations and messages.
+- `extractKnowledgeFromDocument`: Document processing for knowledge base, extracts questions, answers, and topics from uploaded documents
 
 **Response Format**: Structured JSON responses including the message, escalation flag, and confidence score (0-1 scale).
 
 **Personality System**: Chatbots configured with tone, style, helpfulness, and formality parameters that influence AI responses.
 
 **Context Management**: Maintains last 5 messages for conversation context in API calls.
+
+**Error Handling**: All OpenAI calls wrapped in try-catch with safe fallbacks (default responses, neutral sentiment, empty entities) to ensure service resilience even with API failures.
 
 ## External Dependencies
 
