@@ -7,6 +7,9 @@ import {
   messages,
   escalations,
   extractedEntities,
+  teams,
+  teamMembers,
+  teamChatbots,
   type User,
   type UpsertUser,
   type InsertChatbot,
@@ -24,6 +27,12 @@ import {
   type UpdateEscalation,
   type InsertExtractedEntity,
   type ExtractedEntity,
+  type InsertTeam,
+  type Team,
+  type InsertTeamMember,
+  type TeamMember,
+  type InsertTeamChatbot,
+  type TeamChatbot,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, count, avg } from "drizzle-orm";
@@ -72,6 +81,25 @@ export interface IStorage {
   // Extracted entity operations
   getConversationEntities(conversationId: string): Promise<ExtractedEntity[]>;
   createExtractedEntity(entity: InsertExtractedEntity): Promise<ExtractedEntity>;
+  
+  // Team operations
+  getUserTeams(userId: string): Promise<Team[]>;
+  getTeam(id: string): Promise<Team | undefined>;
+  createTeam(team: InsertTeam): Promise<Team>;
+  updateTeam(id: string, updates: Partial<InsertTeam>): Promise<Team>;
+  deleteTeam(id: string): Promise<void>;
+  
+  // Team member operations
+  getTeamMembers(teamId: string): Promise<(TeamMember & { user: User })[]>;
+  addTeamMember(member: InsertTeamMember): Promise<TeamMember>;
+  updateTeamMemberRole(id: number, role: string): Promise<TeamMember>;
+  removeTeamMember(id: number): Promise<void>;
+  getUserTeamRole(userId: string, teamId: string): Promise<string | undefined>;
+  
+  // Team chatbot operations
+  getTeamChatbots(teamId: string): Promise<(TeamChatbot & { chatbot: Chatbot })[]>;
+  assignChatbotToTeam(assignment: InsertTeamChatbot): Promise<TeamChatbot>;
+  unassignChatbotFromTeam(id: number): Promise<void>;
   
   // Analytics operations
   getChatbotStats(chatbotId: string): Promise<{
@@ -279,6 +307,102 @@ export class DatabaseStorage implements IStorage {
   async createExtractedEntity(entity: InsertExtractedEntity): Promise<ExtractedEntity> {
     const [newEntity] = await db.insert(extractedEntities).values(entity).returning();
     return newEntity;
+  }
+
+  // Team operations
+  async getUserTeams(userId: string): Promise<Team[]> {
+    // Get teams where user is owner or member
+    const ownedTeams = await db.select().from(teams).where(eq(teams.ownerId, userId));
+    const memberTeams = await db.select({ team: teams })
+      .from(teamMembers)
+      .innerJoin(teams, eq(teamMembers.teamId, teams.id))
+      .where(eq(teamMembers.userId, userId));
+    
+    const allTeams = [...ownedTeams, ...memberTeams.map(m => m.team)];
+    const uniqueTeams = Array.from(new Map(allTeams.map(t => [t.id, t])).values());
+    return uniqueTeams;
+  }
+
+  async getTeam(id: string): Promise<Team | undefined> {
+    const [team] = await db.select().from(teams).where(eq(teams.id, id));
+    return team;
+  }
+
+  async createTeam(team: InsertTeam): Promise<Team> {
+    const [newTeam] = await db.insert(teams).values(team).returning();
+    return newTeam;
+  }
+
+  async updateTeam(id: string, updates: Partial<InsertTeam>): Promise<Team> {
+    const [updated] = await db
+      .update(teams)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(teams.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteTeam(id: string): Promise<void> {
+    await db.delete(teams).where(eq(teams.id, id));
+  }
+
+  // Team member operations
+  async getTeamMembers(teamId: string): Promise<(TeamMember & { user: User })[]> {
+    const results = await db.select()
+      .from(teamMembers)
+      .innerJoin(users, eq(teamMembers.userId, users.id))
+      .where(eq(teamMembers.teamId, teamId));
+    
+    return results.map(r => ({ ...r.team_members, user: r.users }));
+  }
+
+  async addTeamMember(member: InsertTeamMember): Promise<TeamMember> {
+    const [newMember] = await db.insert(teamMembers).values(member).returning();
+    return newMember;
+  }
+
+  async updateTeamMemberRole(id: number, role: string): Promise<TeamMember> {
+    const [updated] = await db
+      .update(teamMembers)
+      .set({ role })
+      .where(eq(teamMembers.id, id))
+      .returning();
+    return updated;
+  }
+
+  async removeTeamMember(id: number): Promise<void> {
+    await db.delete(teamMembers).where(eq(teamMembers.id, id));
+  }
+
+  async getUserTeamRole(userId: string, teamId: string): Promise<string | undefined> {
+    // Check if owner
+    const [team] = await db.select().from(teams)
+      .where(and(eq(teams.id, teamId), eq(teams.ownerId, userId)));
+    if (team) return 'owner';
+    
+    // Check member role
+    const [member] = await db.select().from(teamMembers)
+      .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+    return member?.role;
+  }
+
+  // Team chatbot operations
+  async getTeamChatbots(teamId: string): Promise<(TeamChatbot & { chatbot: Chatbot })[]> {
+    const results = await db.select()
+      .from(teamChatbots)
+      .innerJoin(chatbots, eq(teamChatbots.chatbotId, chatbots.id))
+      .where(eq(teamChatbots.teamId, teamId));
+    
+    return results.map(r => ({ ...r.team_chatbots, chatbot: r.chatbots }));
+  }
+
+  async assignChatbotToTeam(assignment: InsertTeamChatbot): Promise<TeamChatbot> {
+    const [newAssignment] = await db.insert(teamChatbots).values(assignment).returning();
+    return newAssignment;
+  }
+
+  async unassignChatbotFromTeam(id: number): Promise<void> {
+    await db.delete(teamChatbots).where(eq(teamChatbots.id, id));
   }
 
   // Analytics operations

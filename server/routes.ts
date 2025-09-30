@@ -12,6 +12,11 @@ import {
   insertMessageSchema,
   insertEscalationSchema,
   updateEscalationSchema,
+  insertTeamSchema,
+  updateTeamSchema,
+  insertTeamMemberSchema,
+  teamRoleSchema,
+  insertTeamChatbotSchema,
 } from "@shared/schema";
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -343,6 +348,214 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Chat error:", error);
       res.status(500).json({ message: "Chat service error" });
+    }
+  });
+
+  // Team management routes
+  app.get('/api/teams', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const teams = await storage.getUserTeams(userId);
+      res.json(teams);
+    } catch (error) {
+      console.error("Error fetching teams:", error);
+      res.status(500).json({ message: "Failed to fetch teams" });
+    }
+  });
+
+  app.post('/api/teams', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const teamData = insertTeamSchema.parse({ ...req.body, ownerId: userId });
+      const team = await storage.createTeam(teamData);
+      res.json(team);
+    } catch (error) {
+      console.error("Error creating team:", error);
+      res.status(500).json({ message: "Failed to create team" });
+    }
+  });
+
+  app.get('/api/teams/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const team = await storage.getTeam(req.params.id);
+      if (!team) {
+        return res.status(404).json({ message: "Team not found" });
+      }
+      
+      const userRole = await storage.getUserTeamRole(userId, team.id);
+      if (!userRole) {
+        return res.status(403).json({ message: "Not a team member" });
+      }
+      
+      res.json(team);
+    } catch (error) {
+      console.error("Error fetching team:", error);
+      res.status(500).json({ message: "Failed to fetch team" });
+    }
+  });
+
+  app.put('/api/teams/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const team = await storage.getTeam(req.params.id);
+      if (!team) {
+        return res.status(404).json({ message: "Team not found" });
+      }
+
+      const userRole = await storage.getUserTeamRole(userId, team.id);
+      if (userRole !== 'owner' && userRole !== 'admin') {
+        return res.status(403).json({ message: "Only owners and admins can update teams" });
+      }
+
+      const updates = updateTeamSchema.parse(req.body);
+      const updated = await storage.updateTeam(req.params.id, updates);
+      res.json(updated);
+    } catch (error) {
+      console.error("Error updating team:", error);
+      res.status(500).json({ message: "Failed to update team" });
+    }
+  });
+
+  app.delete('/api/teams/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const team = await storage.getTeam(req.params.id);
+      if (!team) {
+        return res.status(404).json({ message: "Team not found" });
+      }
+
+      if (team.ownerId !== userId) {
+        return res.status(403).json({ message: "Only team owners can delete teams" });
+      }
+
+      await storage.deleteTeam(req.params.id);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting team:", error);
+      res.status(500).json({ message: "Failed to delete team" });
+    }
+  });
+
+  // Team member routes
+  app.get('/api/teams/:teamId/members', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
+      if (!userRole) {
+        return res.status(403).json({ message: "Not a team member" });
+      }
+
+      const members = await storage.getTeamMembers(req.params.teamId);
+      res.json(members);
+    } catch (error) {
+      console.error("Error fetching team members:", error);
+      res.status(500).json({ message: "Failed to fetch team members" });
+    }
+  });
+
+  app.post('/api/teams/:teamId/members', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
+      if (userRole !== 'owner' && userRole !== 'admin') {
+        return res.status(403).json({ message: "Only owners and admins can add members" });
+      }
+
+      const role = teamRoleSchema.parse(req.body.role);
+      const memberData = insertTeamMemberSchema.parse({ 
+        ...req.body, 
+        teamId: req.params.teamId,
+        role 
+      });
+      const member = await storage.addTeamMember(memberData);
+      res.json(member);
+    } catch (error) {
+      console.error("Error adding team member:", error);
+      res.status(500).json({ message: "Failed to add team member" });
+    }
+  });
+
+  app.put('/api/teams/:teamId/members/:memberId', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
+      if (userRole !== 'owner' && userRole !== 'admin') {
+        return res.status(403).json({ message: "Only owners and admins can update member roles" });
+      }
+
+      const role = teamRoleSchema.parse(req.body.role);
+      const updated = await storage.updateTeamMemberRole(parseInt(req.params.memberId), role);
+      res.json(updated);
+    } catch (error) {
+      console.error("Error updating team member:", error);
+      res.status(500).json({ message: "Failed to update team member" });
+    }
+  });
+
+  app.delete('/api/teams/:teamId/members/:memberId', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
+      if (userRole !== 'owner' && userRole !== 'admin') {
+        return res.status(403).json({ message: "Only owners and admins can remove members" });
+      }
+
+      await storage.removeTeamMember(parseInt(req.params.memberId));
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error removing team member:", error);
+      res.status(500).json({ message: "Failed to remove team member" });
+    }
+  });
+
+  // Team chatbot assignment routes
+  app.get('/api/teams/:teamId/chatbots', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
+      if (!userRole) {
+        return res.status(403).json({ message: "Not a team member" });
+      }
+
+      const chatbots = await storage.getTeamChatbots(req.params.teamId);
+      res.json(chatbots);
+    } catch (error) {
+      console.error("Error fetching team chatbots:", error);
+      res.status(500).json({ message: "Failed to fetch team chatbots" });
+    }
+  });
+
+  app.post('/api/teams/:teamId/chatbots', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
+      if (userRole !== 'owner' && userRole !== 'admin') {
+        return res.status(403).json({ message: "Only owners and admins can assign chatbots" });
+      }
+
+      const assignmentData = insertTeamChatbotSchema.parse({ ...req.body, teamId: req.params.teamId });
+      const assignment = await storage.assignChatbotToTeam(assignmentData);
+      res.json(assignment);
+    } catch (error) {
+      console.error("Error assigning chatbot:", error);
+      res.status(500).json({ message: "Failed to assign chatbot" });
+    }
+  });
+
+  app.delete('/api/teams/:teamId/chatbots/:assignmentId', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
+      if (userRole !== 'owner' && userRole !== 'admin') {
+        return res.status(403).json({ message: "Only owners and admins can unassign chatbots" });
+      }
+
+      await storage.unassignChatbotFromTeam(parseInt(req.params.assignmentId));
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error unassigning chatbot:", error);
+      res.status(500).json({ message: "Failed to unassign chatbot" });
     }
   });
 

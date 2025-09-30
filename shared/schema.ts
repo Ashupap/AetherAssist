@@ -121,6 +121,33 @@ export const extractedEntities = pgTable("extracted_entities", {
   extractedAt: timestamp("extracted_at").defaultNow(),
 });
 
+// Teams table
+export const teams = pgTable("teams", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  ownerId: varchar("owner_id").notNull().references(() => users.id),
+  name: varchar("name").notNull(),
+  description: text("description"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Team members table (junction table with roles)
+export const teamMembers = pgTable("team_members", {
+  id: serial("id").primaryKey(),
+  teamId: varchar("team_id").notNull().references(() => teams.id, { onDelete: 'cascade' }),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: 'cascade' }),
+  role: varchar("role").notNull().default("agent"), // admin, manager, agent
+  joinedAt: timestamp("joined_at").defaultNow(),
+});
+
+// Team chatbots table (junction table for chatbot assignments)
+export const teamChatbots = pgTable("team_chatbots", {
+  id: serial("id").primaryKey(),
+  teamId: varchar("team_id").notNull().references(() => teams.id, { onDelete: 'cascade' }),
+  chatbotId: varchar("chatbot_id").notNull().references(() => chatbots.id, { onDelete: 'cascade' }),
+  assignedAt: timestamp("assigned_at").defaultNow(),
+});
+
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
   chatbots: many(chatbots),
@@ -217,6 +244,28 @@ export const insertExtractedEntitySchema = createInsertSchema(extractedEntities)
   extractedAt: true,
 });
 
+export const insertTeamSchema = createInsertSchema(teams).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const updateTeamSchema = insertTeamSchema.partial().omit({
+  ownerId: true,
+});
+
+export const insertTeamMemberSchema = createInsertSchema(teamMembers).omit({
+  id: true,
+  joinedAt: true,
+});
+
+export const teamRoleSchema = z.enum(['admin', 'manager', 'agent']);
+
+export const insertTeamChatbotSchema = createInsertSchema(teamChatbots).omit({
+  id: true,
+  assignedAt: true,
+});
+
 // Types
 export type UpsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
@@ -235,3 +284,9 @@ export type Escalation = typeof escalations.$inferSelect;
 export type UpdateEscalation = z.infer<typeof updateEscalationSchema>;
 export type InsertExtractedEntity = z.infer<typeof insertExtractedEntitySchema>;
 export type ExtractedEntity = typeof extractedEntities.$inferSelect;
+export type InsertTeam = z.infer<typeof insertTeamSchema>;
+export type Team = typeof teams.$inferSelect;
+export type InsertTeamMember = z.infer<typeof insertTeamMemberSchema>;
+export type TeamMember = typeof teamMembers.$inferSelect;
+export type InsertTeamChatbot = z.infer<typeof insertTeamChatbotSchema>;
+export type TeamChatbot = typeof teamChatbots.$inferSelect;
