@@ -8,6 +8,15 @@ import { executeWorkflows } from "./workflowEngine";
 import { sendEscalationEmail, sendEscalationStatusUpdateEmail } from "./emailService";
 import { parseWhatsAppWebhook, sendWhatsAppMessage, verifyTwilioSignature } from "./whatsappService";
 import { parseMessengerWebhook, sendMessengerMessage, sendMessengerTypingIndicator, verifyMessengerWebhook, verifyFacebookSignature } from "./messengerService";
+import { 
+  logWebhookRequest, 
+  logWebhookSignature, 
+  logWebhookDuplicate, 
+  logWebhookProcessed, 
+  logWebhookError,
+  logWebhookEcho,
+  getWebhookMetrics 
+} from "./webhookLogger";
 import {
   insertChatbotSchema,
   insertConversationFlowSchema,
@@ -272,6 +281,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.get('/api/analytics/webhook-metrics', isAuthenticated, async (req: any, res) => {
+    try {
+      const source = req.query.source as 'whatsapp' | 'messenger' | undefined;
+      const metrics = getWebhookMetrics(source);
+      res.json(metrics);
+    } catch (error) {
+      console.error("Error fetching webhook metrics:", error);
+      res.status(500).json({ message: "Failed to fetch webhook metrics" });
+    }
+  });
+
   // Public chat widget API (no auth required)
   app.post('/api/chat/:chatbotId', async (req, res) => {
     try {
@@ -457,13 +477,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // WhatsApp webhook (no auth required - validated by Twilio)
   app.post('/api/whatsapp/webhook/:chatbotId', async (req, res) => {
+    const startTime = Date.now();
+    let messageId = 'unknown';
+    
     try {
       const chatbotId = req.params.chatbotId;
       
       // Verify Twilio signature (required for security)
       const twilioSignature = req.headers['x-twilio-signature'] as string;
       if (!twilioSignature) {
-        console.log('WhatsApp webhook rejected: missing signature');
+        logWebhookSignature('whatsapp', false);
         return res.status(403).send('Missing signature');
       }
       
@@ -473,24 +496,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       const isValid = verifyTwilioSignature(twilioSignature, url, req.body);
       if (!isValid) {
-        console.log('Invalid Twilio signature');
+        logWebhookSignature('whatsapp', false);
         return res.status(403).send('Invalid signature');
       }
       
       const webhookData = parseWhatsAppWebhook(req.body);
       
       if (!webhookData) {
+        logWebhookError('whatsapp', messageId, 'Invalid webhook data', 'parsing');
         return res.status(400).send('Invalid webhook data');
       }
 
+      messageId = webhookData.MessageSid;
+      logWebhookSignature('whatsapp', true, messageId);
+      logWebhookRequest('whatsapp', chatbotId, messageId, 'Received');
+
       // Atomically claim message processing (idempotency)
-      const claimed = await storage.claimMessageProcessing(webhookData.MessageSid, chatbotId, 'whatsapp');
+      const claimed = await storage.claimMessageProcessing(messageId, chatbotId, 'whatsapp');
       if (!claimed) {
-        console.log('WhatsApp message already processed:', webhookData.MessageSid);
+        logWebhookDuplicate('whatsapp', messageId);
         return res.status(200).send('OK');
       }
-
-      console.log('WhatsApp webhook received:', webhookData);
 
       const chatbot = await storage.getChatbot(chatbotId);
       if (!chatbot || !chatbot.isActive) {
@@ -628,9 +654,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         await storage.updateConversation(conversation.id, { status: 'escalated' });
       }
 
+      const duration = Date.now() - startTime;
+      logWebhookProcessed('whatsapp', messageId, duration);
       res.status(200).send('OK');
     } catch (error) {
-      console.error("WhatsApp webhook error:", error);
+      logWebhookError('whatsapp', messageId, error, 'processing');
       res.status(500).send('Internal server error');
     }
   });
@@ -648,37 +676,41 @@ export async function registerRoutes(app: Express): Promise<Server> {
     );
 
     if (verifiedChallenge) {
-      console.log('Messenger webhook verified');
+      logWebhookSignature('messenger', true);
       res.status(200).send(verifiedChallenge);
     } else {
-      console.log('Messenger webhook verification failed');
+      logWebhookSignature('messenger', false);
       res.sendStatus(403);
     }
   });
 
   // Facebook Messenger webhook (POST)
   app.post('/api/messenger/webhook/:chatbotId', async (req, res) => {
+    let messageId = 'unknown';
+    
     try {
       const chatbotId = req.params.chatbotId;
       
       // Verify Facebook signature (required for security)
       const facebookSignature = req.headers['x-hub-signature-256'] as string;
       if (!facebookSignature) {
-        console.log('Messenger webhook rejected: missing signature');
+        logWebhookError('messenger', messageId, 'Missing signature', 'signature_verification');
         return res.status(403).send('Missing signature');
       }
       
       const rawBody = (req as any).rawBody;
       if (!rawBody) {
-        console.log('Messenger webhook rejected: raw body not available');
+        logWebhookError('messenger', messageId, 'Raw body not available', 'raw_body');
         return res.status(500).send('Internal error');
       }
       
       const isValid = verifyFacebookSignature(facebookSignature, rawBody);
       if (!isValid) {
-        console.log('Invalid Facebook signature');
+        logWebhookSignature('messenger', false);
         return res.status(403).send('Invalid signature');
       }
+      
+      logWebhookSignature('messenger', true);
       
       const webhookMessages = parseMessengerWebhook(req.body);
       
@@ -690,15 +722,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const chatbot = await storage.getChatbot(chatbotId);
       if (!chatbot || !chatbot.isActive) {
-        console.log('Chatbot not found or inactive');
+        logWebhookError('messenger', messageId, 'Chatbot not found or inactive', 'chatbot_lookup');
         return;
       }
 
       for (const webhookMsg of webhookMessages) {
+        messageId = webhookMsg.messageId;
+        const msgStartTime = Date.now();
+        
+        logWebhookRequest('messenger', chatbotId, messageId, 'Received');
+        
         // Atomically claim message processing (idempotency)
-        const claimed = await storage.claimMessageProcessing(webhookMsg.messageId, chatbotId, 'messenger');
+        const claimed = await storage.claimMessageProcessing(messageId, chatbotId, 'messenger');
         if (!claimed) {
-          console.log('Messenger message already processed:', webhookMsg.messageId);
+          logWebhookDuplicate('messenger', messageId);
           continue;
         }
         
@@ -836,12 +873,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
             
             await storage.updateConversation(conversation.id, { status: 'escalated' });
           }
+          
+          const msgDuration = Date.now() - msgStartTime;
+          logWebhookProcessed('messenger', messageId, msgDuration);
         } catch (msgError) {
-          console.error('Error processing Messenger message:', msgError);
+          logWebhookError('messenger', messageId, msgError, 'message_processing');
         }
       }
     } catch (error) {
-      console.error("Messenger webhook error:", error);
+      logWebhookError('messenger', messageId, error, 'webhook_handler');
     }
   });
 
