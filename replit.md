@@ -135,6 +135,31 @@ Preferred communication style: Simple, everyday language.
 
 **Processing Flow**: All NLP operations (sentiment analysis, entity extraction) run on translated text to ensure consistency and accuracy across languages.
 
+### Email Integration
+
+**Email Service**: Escalation notification system using nodemailer for SMTP email delivery.
+
+**Configuration**: Environment variable-based SMTP setup:
+- `SMTP_HOST`: Mail server hostname
+- `SMTP_PORT`: Mail server port (465 for SSL, others for TLS/STARTTLS)
+- `SMTP_USER`: Authentication username
+- `SMTP_PASS`: Authentication password
+- `FROM_EMAIL`: Sender email address
+- `FROM_NAME`: Sender display name
+
+**Notification Triggers**:
+- **Escalation Creation**: Automatic email sent when escalations are created (both manual and AI-triggered)
+- **Status Updates**: Email notifications when escalation status changes (pending → in_progress → resolved)
+
+**Email Content**:
+- HTML and plain text versions for compatibility
+- Priority badges (low/medium/high/urgent) with color coding
+- Customer information and conversation details
+- Direct links to escalation details in the application
+- Professional responsive design optimized for mobile and desktop
+
+**Error Handling**: Email failures are logged but don't block escalation creation or updates. The system operates normally even without email configuration.
+
 ## External Dependencies
 
 ### Third-Party Services

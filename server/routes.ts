@@ -5,6 +5,7 @@ import { storage } from "./storage";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import { generateChatResponse, analyzeSentiment, extractKnowledgeFromDocument, extractEntities, detectLanguage, translateText } from "./openai";
 import { executeWorkflows } from "./workflowEngine";
+import { sendEscalationEmail, sendEscalationStatusUpdateEmail } from "./emailService";
 import {
   insertChatbotSchema,
   insertConversationFlowSchema,
@@ -190,8 +191,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/escalations', isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
       const escalationData = insertEscalationSchema.parse({ ...req.body, userId });
       const escalation = await storage.createEscalation(escalationData);
+      
+      const conversation = await storage.getConversation(escalation.conversationId);
+      if (conversation) {
+        const chatbot = await storage.getChatbot(conversation.chatbotId);
+        if (chatbot && user?.email) {
+          await sendEscalationEmail(escalation, conversation, chatbot, user.email);
+        }
+      }
+      
       res.json(escalation);
     } catch (error) {
       console.error("Error creating escalation:", error);
@@ -202,11 +213,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.put('/api/escalations/:id', isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      
+      const previousEscalation = await storage.getUserEscalations(userId).then(
+        escalations => escalations.find(e => e.id === req.params.id)
+      );
+      const previousStatus = previousEscalation?.status || 'pending';
+      
       const updates = updateEscalationSchema.parse(req.body);
       const escalation = await storage.updateEscalation(req.params.id, updates, userId);
       if (!escalation) {
         return res.status(404).json({ message: "Escalation not found or not authorized" });
       }
+      
+      if (updates.status && updates.status !== previousStatus) {
+        const conversation = await storage.getConversation(escalation.conversationId);
+        if (conversation) {
+          const chatbot = await storage.getChatbot(conversation.chatbotId);
+          if (chatbot && user?.email) {
+            await sendEscalationStatusUpdateEmail(escalation, conversation, chatbot, user.email, previousStatus);
+          }
+        }
+      }
+      
       res.json(escalation);
     } catch (error) {
       console.error("Error updating escalation:", error);
@@ -393,13 +422,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         );
         
         if (!hasOpenEscalation) {
-          await storage.createEscalation({
+          const escalation = await storage.createEscalation({
             conversationId: conversation.id,
             userId: chatbot.userId,
             title: `Low confidence response - ${message.substring(0, 50)}...`,
             description: `Customer message: ${message}\nBot confidence: ${aiResponse.confidence}`,
             priority: 'medium',
           });
+          
+          const user = await storage.getUser(chatbot.userId);
+          if (user?.email) {
+            await sendEscalationEmail(escalation, conversation, chatbot, user.email);
+          }
         }
 
         // Update conversation status
