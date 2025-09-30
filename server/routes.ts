@@ -7,7 +7,7 @@ import { generateChatResponse, analyzeSentiment, extractKnowledgeFromDocument, e
 import { executeWorkflows } from "./workflowEngine";
 import { sendEscalationEmail, sendEscalationStatusUpdateEmail } from "./emailService";
 import { parseWhatsAppWebhook, sendWhatsAppMessage, verifyTwilioSignature } from "./whatsappService";
-import { parseMessengerWebhook, sendMessengerMessage, sendMessengerTypingIndicator, verifyMessengerWebhook } from "./messengerService";
+import { parseMessengerWebhook, sendMessengerMessage, sendMessengerTypingIndicator, verifyMessengerWebhook, verifyFacebookSignature } from "./messengerService";
 import {
   insertChatbotSchema,
   insertConversationFlowSchema,
@@ -653,6 +653,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/messenger/webhook/:chatbotId', async (req, res) => {
     try {
       const chatbotId = req.params.chatbotId;
+      
+      // Verify Facebook signature (required for security)
+      const facebookSignature = req.headers['x-hub-signature-256'] as string;
+      if (!facebookSignature) {
+        console.log('Messenger webhook rejected: missing signature');
+        return res.status(403).send('Missing signature');
+      }
+      
+      const rawBody = (req as any).rawBody;
+      if (!rawBody) {
+        console.log('Messenger webhook rejected: raw body not available');
+        return res.status(500).send('Internal error');
+      }
+      
+      const isValid = verifyFacebookSignature(facebookSignature, rawBody);
+      if (!isValid) {
+        console.log('Invalid Facebook signature');
+        return res.status(403).send('Invalid signature');
+      }
+      
       const webhookMessages = parseMessengerWebhook(req.body);
       
       if (webhookMessages.length === 0) {

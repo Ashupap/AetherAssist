@@ -1,3 +1,5 @@
+import { createHmac, timingSafeEqual } from 'crypto';
+
 interface MessengerConfig {
   pageAccessToken: string;
   verifyToken: string;
@@ -146,4 +148,35 @@ export function verifyMessengerWebhook(
 
 export function isMessengerConfigured(): boolean {
   return getMessengerConfig() !== null;
+}
+
+export function verifyFacebookSignature(
+  signature: string,
+  body: Buffer
+): boolean {
+  const appSecret = process.env.FACEBOOK_APP_SECRET;
+  
+  if (!appSecret) {
+    console.log('Cannot verify Facebook signature: FACEBOOK_APP_SECRET not configured');
+    return false;
+  }
+
+  try {
+    const hmac = createHmac('sha256', appSecret);
+    hmac.update(body);
+    const expectedSignature = 'sha256=' + hmac.digest('hex');
+
+    // Use constant-time comparison to prevent timing attacks
+    if (signature.length !== expectedSignature.length) {
+      return false;
+    }
+
+    return timingSafeEqual(
+      Buffer.from(signature),
+      Buffer.from(expectedSignature)
+    );
+  } catch (error) {
+    console.error('Error verifying Facebook signature:', error);
+    return false;
+  }
 }
