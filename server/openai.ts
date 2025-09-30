@@ -218,3 +218,71 @@ If no entities of a type are found, return an empty array for that type.`,
     };
   }
 }
+
+export async function detectLanguage(text: string): Promise<string> {
+  try {
+    const response = await openai.chat.completions.create({
+      model: "gpt-5",
+      messages: [
+        {
+          role: "system",
+          content: `Detect the language of the given text. Return the ISO 639-1 two-letter language code (e.g., 'en' for English, 'es' for Spanish, 'fr' for French, 'de' for German, 'zh' for Chinese, 'ja' for Japanese, 'ar' for Arabic, 'hi' for Hindi, 'pt' for Portuguese, 'ru' for Russian).
+
+Respond with JSON in this format:
+{ "language": "en" }
+
+If unable to detect, return 'en' as default.`,
+        },
+        {
+          role: "user",
+          content: text,
+        },
+      ],
+      response_format: { type: "json_object" },
+      max_completion_tokens: 50,
+    });
+
+    const result = JSON.parse(response.choices[0].message.content || '{}');
+    return result.language || 'en';
+  } catch (error) {
+    console.error('Language detection error:', error);
+    return 'en';
+  }
+}
+
+export async function translateText(
+  text: string,
+  sourceLanguage: string,
+  targetLanguage: string
+): Promise<string> {
+  try {
+    if (sourceLanguage === targetLanguage) {
+      return text;
+    }
+
+    const response = await openai.chat.completions.create({
+      model: "gpt-5",
+      messages: [
+        {
+          role: "system",
+          content: `You are a professional translator. Translate the given text from ${sourceLanguage} to ${targetLanguage}. Maintain the original tone, context, and meaning. 
+
+Respond with JSON in this format:
+{ "translation": "translated text here" }`,
+        },
+        {
+          role: "user",
+          content: text,
+        },
+      ],
+      response_format: { type: "json_object" },
+      max_completion_tokens: 1000,
+    });
+
+    const result = JSON.parse(response.choices[0].message.content || '{}');
+    return result.translation || text;
+  } catch (error) {
+    console.error('Translation error:', error);
+    return text;
+  }
+}

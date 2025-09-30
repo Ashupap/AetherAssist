@@ -3,7 +3,7 @@ import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
 import { setupAuth, isAuthenticated } from "./replitAuth";
-import { generateChatResponse, analyzeSentiment, extractKnowledgeFromDocument, extractEntities } from "./openai";
+import { generateChatResponse, analyzeSentiment, extractKnowledgeFromDocument, extractEntities, detectLanguage, translateText } from "./openai";
 import { executeWorkflows } from "./workflowEngine";
 import {
   insertChatbotSchema,
@@ -274,17 +274,37 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Invalid conversation" });
       }
 
-      // Analyze sentiment and extract entities from customer message
+      // Detect language and translate if needed
+      const detectedLang = await detectLanguage(message);
+      let translatedMessage = message;
+      let originalMessage = null;
+      
+      if (chatbot.autoTranslate && detectedLang !== chatbot.defaultLanguage) {
+        translatedMessage = await translateText(message, detectedLang, chatbot.defaultLanguage);
+        originalMessage = message;
+      }
+      
+      // Update conversation language if this is the first message
+      const existingMessages = await storage.getConversationMessages(conversation.id);
+      if (existingMessages.length === 0) {
+        await storage.updateConversation(conversation.id, { 
+          detectedLanguage: detectedLang 
+        });
+      }
+
+      // Analyze sentiment and extract entities from translated message
       const [sentimentAnalysis, entities] = await Promise.all([
-        analyzeSentiment(message),
-        extractEntities(message),
+        analyzeSentiment(translatedMessage),
+        extractEntities(translatedMessage),
       ]);
       
-      // Save customer message with sentiment
+      // Save customer message with sentiment and language info
       const savedMessage = await storage.createMessage({
         conversationId: conversation.id,
         sender: 'customer',
-        content: message,
+        content: translatedMessage,
+        originalContent: originalMessage,
+        detectedLanguage: detectedLang,
         sentiment: sentimentAnalysis.rating,
         sentimentConfidence: Math.round(sentimentAnalysis.confidence * 100),
       });
@@ -331,17 +351,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
 
       const aiResponse = await generateChatResponse(
-        message,
+        translatedMessage,
         context,
         knowledgeBaseContent,
         personality
       );
 
+      // Translate bot response back to customer's language if needed
+      let botResponseText = aiResponse.response;
+      let botOriginalText = null;
+      
+      if (chatbot.autoTranslate && detectedLang !== chatbot.defaultLanguage) {
+        botOriginalText = aiResponse.response;
+        botResponseText = await translateText(aiResponse.response, chatbot.defaultLanguage, detectedLang);
+      }
+
       // Save bot response
       await storage.createMessage({
         conversationId: conversation.id,
         sender: 'bot',
-        content: aiResponse.response,
+        content: botResponseText,
+        originalContent: botOriginalText,
+        detectedLanguage: detectedLang,
       });
 
       // Execute workflows based on message and sentiment
@@ -376,10 +407,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       res.json({
-        response: aiResponse.response,
+        response: botResponseText,
         conversationId: conversation.id,
         needsEscalation: aiResponse.needsEscalation,
         confidence: aiResponse.confidence,
+        detectedLanguage: detectedLang,
       });
     } catch (error) {
       console.error("Chat error:", error);

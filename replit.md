@@ -115,6 +115,26 @@ Preferred communication style: Simple, everyday language.
 
 **Error Handling**: All OpenAI calls wrapped in try-catch with safe fallbacks (default responses, neutral sentiment, empty entities) to ensure service resilience even with API failures.
 
+### Multilingual Support
+
+**Language Detection**: Automatic detection of customer message language using OpenAI's GPT-5 model, returning ISO 639-1 language codes (en, es, fr, de, zh, ja, ar, hi, pt, ru, etc.).
+
+**Translation System**: Real-time translation powered by OpenAI for seamless multilingual conversations:
+- Customer messages translated from detected language to chatbot's default language for processing
+- Bot responses translated back to customer's detected language
+- Original and translated content stored separately for reference
+
+**Configuration**: Per-chatbot language settings:
+- `supportedLanguages`: Array of languages the chatbot can handle
+- `defaultLanguage`: Primary language for internal processing and knowledge base
+- `autoTranslate`: Toggle to enable/disable automatic translation
+
+**Data Storage**: Language information tracked at multiple levels:
+- Conversation level: `detectedLanguage` set on first message
+- Message level: `detectedLanguage` and `originalContent` for each message
+
+**Processing Flow**: All NLP operations (sentiment analysis, entity extraction) run on translated text to ensure consistency and accuracy across languages.
+
 ## External Dependencies
 
 ### Third-Party Services

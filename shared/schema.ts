@@ -46,6 +46,9 @@ export const chatbots = pgTable("chatbots", {
   welcomeMessage: text("welcome_message").default("Hello! How can I help you today?"),
   isActive: boolean("is_active").default(true),
   widgetSettings: jsonb("widget_settings").default({}),
+  supportedLanguages: text("supported_languages").array().default(sql`ARRAY['en']`),
+  defaultLanguage: varchar("default_language").default("en"),
+  autoTranslate: boolean("auto_translate").default(false),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -81,6 +84,7 @@ export const conversations = pgTable("conversations", {
   customerName: varchar("customer_name"),
   customerEmail: varchar("customer_email"),
   status: varchar("status").default("active"), // active, resolved, escalated
+  detectedLanguage: varchar("detected_language").default("en"),
   startedAt: timestamp("started_at").defaultNow(),
   endedAt: timestamp("ended_at"),
   satisfaction: integer("satisfaction"), // 1-5 rating
@@ -93,6 +97,8 @@ export const messages = pgTable("messages", {
   conversationId: varchar("conversation_id").notNull().references(() => conversations.id, { onDelete: 'cascade' }),
   sender: varchar("sender").notNull(), // 'bot' or 'customer'
   content: text("content").notNull(),
+  originalContent: text("original_content"),
+  detectedLanguage: varchar("detected_language"),
   timestamp: timestamp("timestamp").defaultNow(),
   sentiment: integer("sentiment"), // 1-5 rating from sentiment analysis
   sentimentConfidence: integer("sentiment_confidence"), // 0-100 confidence score
