@@ -152,3 +152,69 @@ export async function extractKnowledgeFromDocument(text: string): Promise<{
     };
   }
 }
+
+export async function extractEntities(text: string): Promise<{
+  names: string[];
+  emails: string[];
+  phoneNumbers: string[];
+  productIds: string[];
+  orderNumbers: string[];
+  organizations: string[];
+}> {
+  try {
+    const response = await openai.chat.completions.create({
+      model: "gpt-5",
+      messages: [
+        {
+          role: "system",
+          content: `Extract named entities from customer messages. Identify:
+- Person names (customers, employees, contacts)
+- Email addresses
+- Phone numbers
+- Product IDs or SKUs (alphanumeric codes, model numbers)
+- Order/tracking numbers
+- Organization/company names
+
+Respond with JSON in this format:
+{
+  "names": ["John Doe"],
+  "emails": ["john@example.com"],
+  "phoneNumbers": ["+1-555-0100"],
+  "productIds": ["SKU-12345", "MODEL-XYZ"],
+  "orderNumbers": ["ORD-2023-001"],
+  "organizations": ["Acme Corp"]
+}
+
+If no entities of a type are found, return an empty array for that type.`,
+        },
+        {
+          role: "user",
+          content: text,
+        },
+      ],
+      response_format: { type: "json_object" },
+      max_completion_tokens: 300,
+    });
+
+    const result = JSON.parse(response.choices[0].message.content || '{}');
+    
+    return {
+      names: result.names || [],
+      emails: result.emails || [],
+      phoneNumbers: result.phoneNumbers || [],
+      productIds: result.productIds || [],
+      orderNumbers: result.orderNumbers || [],
+      organizations: result.organizations || [],
+    };
+  } catch (error) {
+    console.error('Entity extraction error:', error);
+    return {
+      names: [],
+      emails: [],
+      phoneNumbers: [],
+      productIds: [],
+      orderNumbers: [],
+      organizations: [],
+    };
+  }
+}

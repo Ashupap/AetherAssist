@@ -3,7 +3,7 @@ import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
 import { setupAuth, isAuthenticated } from "./replitAuth";
-import { generateChatResponse, analyzeSentiment, extractKnowledgeFromDocument } from "./openai";
+import { generateChatResponse, analyzeSentiment, extractKnowledgeFromDocument, extractEntities } from "./openai";
 import {
   insertChatbotSchema,
   insertConversationFlowSchema,
@@ -222,6 +222,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const { message, conversationId } = req.body;
       const chatbotId = req.params.chatbotId;
+
+      // Validate input
+      if (!message || typeof message !== 'string' || message.trim().length === 0) {
+        return res.status(400).json({ message: "Message is required" });
+      }
       
       // Get chatbot configuration
       const chatbot = await storage.getChatbot(chatbotId);
@@ -245,12 +250,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Invalid conversation" });
       }
 
-      // Save customer message
-      await storage.createMessage({
+      // Analyze sentiment and extract entities from customer message
+      const [sentimentAnalysis, entities] = await Promise.all([
+        analyzeSentiment(message),
+        extractEntities(message),
+      ]);
+      
+      // Save customer message with sentiment
+      const savedMessage = await storage.createMessage({
         conversationId: conversation.id,
         sender: 'customer',
         content: message,
+        sentiment: sentimentAnalysis.rating,
+        sentimentConfidence: Math.round(sentimentAnalysis.confidence * 100),
       });
+
+      // Store extracted entities
+      const allEntities = [
+        ...entities.names.map(val => ({ type: 'name', value: val })),
+        ...entities.emails.map(val => ({ type: 'email', value: val })),
+        ...entities.phoneNumbers.map(val => ({ type: 'phone', value: val })),
+        ...entities.productIds.map(val => ({ type: 'product', value: val })),
+        ...entities.orderNumbers.map(val => ({ type: 'order', value: val })),
+        ...entities.organizations.map(val => ({ type: 'organization', value: val })),
+      ];
+
+      for (const entity of allEntities) {
+        await storage.createExtractedEntity({
+          conversationId: conversation.id,
+          messageId: savedMessage.id,
+          entityType: entity.type,
+          entityValue: entity.value,
+        });
+      }
 
       // Get conversation history
       const messages = await storage.getConversationMessages(conversation.id);

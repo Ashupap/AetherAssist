@@ -6,6 +6,7 @@ import {
   conversations,
   messages,
   escalations,
+  extractedEntities,
   type User,
   type UpsertUser,
   type InsertChatbot,
@@ -21,6 +22,8 @@ import {
   type InsertEscalation,
   type Escalation,
   type UpdateEscalation,
+  type InsertExtractedEntity,
+  type ExtractedEntity,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, count, avg } from "drizzle-orm";
@@ -65,6 +68,10 @@ export interface IStorage {
   getUserEscalations(userId: string): Promise<Escalation[]>;
   createEscalation(escalation: InsertEscalation): Promise<Escalation>;
   updateEscalation(id: string, updates: UpdateEscalation, userId: string): Promise<Escalation | undefined>;
+  
+  // Extracted entity operations
+  getConversationEntities(conversationId: string): Promise<ExtractedEntity[]>;
+  createExtractedEntity(entity: InsertExtractedEntity): Promise<ExtractedEntity>;
   
   // Analytics operations
   getChatbotStats(chatbotId: string): Promise<{
@@ -260,6 +267,18 @@ export class DatabaseStorage implements IStorage {
       ))
       .returning();
     return updated;
+  }
+
+  // Extracted entity operations
+  async getConversationEntities(conversationId: string): Promise<ExtractedEntity[]> {
+    return await db.select().from(extractedEntities)
+      .where(eq(extractedEntities.conversationId, conversationId))
+      .orderBy(desc(extractedEntities.extractedAt));
+  }
+
+  async createExtractedEntity(entity: InsertExtractedEntity): Promise<ExtractedEntity> {
+    const [newEntity] = await db.insert(extractedEntities).values(entity).returning();
+    return newEntity;
   }
 
   // Analytics operations

@@ -94,6 +94,8 @@ export const messages = pgTable("messages", {
   sender: varchar("sender").notNull(), // 'bot' or 'customer'
   content: text("content").notNull(),
   timestamp: timestamp("timestamp").defaultNow(),
+  sentiment: integer("sentiment"), // 1-5 rating from sentiment analysis
+  sentimentConfidence: integer("sentiment_confidence"), // 0-100 confidence score
 });
 
 // Escalations table
@@ -107,6 +109,16 @@ export const escalations = pgTable("escalations", {
   status: varchar("status").default("pending"), // pending, in_progress, resolved
   createdAt: timestamp("created_at").defaultNow(),
   resolvedAt: timestamp("resolved_at"),
+});
+
+// Extracted entities table
+export const extractedEntities = pgTable("extracted_entities", {
+  id: serial("id").primaryKey(),
+  conversationId: varchar("conversation_id").notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+  messageId: integer("message_id").references(() => messages.id, { onDelete: 'cascade' }),
+  entityType: varchar("entity_type").notNull(), // name, email, phone, product, order, organization
+  entityValue: text("entity_value").notNull(),
+  extractedAt: timestamp("extracted_at").defaultNow(),
 });
 
 // Relations
@@ -200,6 +212,11 @@ export const updateEscalationSchema = insertEscalationSchema.partial().omit({
   conversationId: true,
 });
 
+export const insertExtractedEntitySchema = createInsertSchema(extractedEntities).omit({
+  id: true,
+  extractedAt: true,
+});
+
 // Types
 export type UpsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
@@ -216,3 +233,5 @@ export type Message = typeof messages.$inferSelect;
 export type InsertEscalation = z.infer<typeof insertEscalationSchema>;
 export type Escalation = typeof escalations.$inferSelect;
 export type UpdateEscalation = z.infer<typeof updateEscalationSchema>;
+export type InsertExtractedEntity = z.infer<typeof insertExtractedEntitySchema>;
+export type ExtractedEntity = typeof extractedEntities.$inferSelect;
