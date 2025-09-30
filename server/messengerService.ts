@@ -113,6 +113,12 @@ export function parseMessengerWebhook(body: any): MessengerWebhookMessage[] {
 
   for (const entry of body.entry || []) {
     for (const messagingEvent of entry.messaging || []) {
+      // Skip echo messages (messages sent by the bot itself) to prevent reply loops
+      if (messagingEvent.message?.is_echo) {
+        console.log('Skipping echo message:', messagingEvent.message.mid);
+        continue;
+      }
+
       if (messagingEvent.message && messagingEvent.message.text) {
         messages.push({
           senderId: messagingEvent.sender.id,
