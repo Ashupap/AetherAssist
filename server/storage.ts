@@ -7,6 +7,7 @@ import {
   messages,
   escalations,
   extractedEntities,
+  processedWebhookMessages,
   teams,
   teamMembers,
   teamChatbots,
@@ -112,6 +113,9 @@ export interface IStorage {
   updateWorkflowTrigger(id: string, updates: Partial<InsertWorkflowTrigger>): Promise<WorkflowTrigger>;
   deleteWorkflowTrigger(id: string): Promise<void>;
   getActiveWorkflowTriggers(userId: string): Promise<WorkflowTrigger[]>;
+  
+  // Webhook idempotency operations
+  claimMessageProcessing(messageId: string, chatbotId: string, source: string): Promise<boolean>;
   
   // Analytics operations
   getChatbotStats(chatbotId: string): Promise<{
@@ -473,6 +477,26 @@ export class DatabaseStorage implements IStorage {
         eq(workflowTriggers.userId, userId),
         eq(workflowTriggers.isActive, true)
       ));
+  }
+
+  // Webhook idempotency operations
+  async claimMessageProcessing(messageId: string, chatbotId: string, source: string): Promise<boolean> {
+    const inserted = await db.insert(processedWebhookMessages).values({
+      messageId,
+      chatbotId,
+      source,
+    }).onConflictDoNothing({
+      target: [
+        processedWebhookMessages.messageId,
+        processedWebhookMessages.chatbotId,
+        processedWebhookMessages.source,
+      ],
+    }).returning({ id: processedWebhookMessages.id });
+    
+    // If insert succeeded and returned a row, we claimed it (returns true)
+    // If conflict (already exists), no row returned, we don't claim it (returns false)
+    // If DB error, let it throw so webhook returns 500 and provider retries
+    return inserted.length > 0;
   }
 
   // Analytics operations

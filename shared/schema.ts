@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   index,
+  uniqueIndex,
   jsonb,
   pgTable,
   timestamp,
@@ -126,6 +127,17 @@ export const extractedEntities = pgTable("extracted_entities", {
   entityValue: text("entity_value").notNull(),
   extractedAt: timestamp("extracted_at").defaultNow(),
 });
+
+// Processed webhook messages table (for idempotency)
+export const processedWebhookMessages = pgTable("processed_webhook_messages", {
+  id: serial("id").primaryKey(),
+  messageId: varchar("message_id").notNull(), // MessageSid for WhatsApp, mid for Messenger
+  chatbotId: varchar("chatbot_id").notNull().references(() => chatbots.id, { onDelete: 'cascade' }),
+  source: varchar("source").notNull(), // whatsapp, messenger
+  processedAt: timestamp("processed_at").defaultNow(),
+}, (table) => ({
+  uniqueMessageIndex: uniqueIndex("unique_message_idx").on(table.messageId, table.chatbotId, table.source),
+}));
 
 // Teams table
 export const teams = pgTable("teams", {

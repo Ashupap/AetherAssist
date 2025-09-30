@@ -483,6 +483,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).send('Invalid webhook data');
       }
 
+      // Atomically claim message processing (idempotency)
+      const claimed = await storage.claimMessageProcessing(webhookData.MessageSid, chatbotId, 'whatsapp');
+      if (!claimed) {
+        console.log('WhatsApp message already processed:', webhookData.MessageSid);
+        return res.status(200).send('OK');
+      }
+
       console.log('WhatsApp webhook received:', webhookData);
 
       const chatbot = await storage.getChatbot(chatbotId);
@@ -688,6 +695,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       for (const webhookMsg of webhookMessages) {
+        // Atomically claim message processing (idempotency)
+        const claimed = await storage.claimMessageProcessing(webhookMsg.messageId, chatbotId, 'messenger');
+        if (!claimed) {
+          console.log('Messenger message already processed:', webhookMsg.messageId);
+          continue;
+        }
+        
         try {
           const senderId = webhookMsg.senderId;
           const message = webhookMsg.text;
