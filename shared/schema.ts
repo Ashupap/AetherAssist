@@ -195,6 +195,11 @@ export const insertEscalationSchema = createInsertSchema(escalations).omit({
   createdAt: true,
 });
 
+export const updateEscalationSchema = insertEscalationSchema.partial().omit({
+  userId: true,
+  conversationId: true,
+});
+
 // Types
 export type UpsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
@@ -210,3 +215,4 @@ export type InsertMessage = z.infer<typeof insertMessageSchema>;
 export type Message = typeof messages.$inferSelect;
 export type InsertEscalation = z.infer<typeof insertEscalationSchema>;
 export type Escalation = typeof escalations.$inferSelect;
+export type UpdateEscalation = z.infer<typeof updateEscalationSchema>;

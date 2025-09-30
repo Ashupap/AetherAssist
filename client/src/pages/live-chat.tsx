@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
+import type { Chatbot, Conversation } from "@shared/schema";
 
 export default function LiveChat() {
   const [selectedChatbot, setSelectedChatbot] = useState<string | null>(null);
@@ -22,11 +23,11 @@ export default function LiveChat() {
     autoOpen: false,
   });
 
-  const { data: chatbots, isLoading } = useQuery({
+  const { data: chatbots, isLoading } = useQuery<Chatbot[]>({
     queryKey: ['/api/chatbots'],
   });
 
-  const { data: conversations } = useQuery({
+  const { data: conversations } = useQuery<Conversation[]>({
     queryKey: ['/api/conversations'],
     refetchInterval: 30000, // Refresh every 30 seconds
   });
@@ -304,9 +305,9 @@ export default function LiveChat() {
                       </div>
                     </div>
                   ))}
-                  {conversations?.length > 5 && (
+                  {(conversations?.length || 0) > 5 && (
                     <Button variant="ghost" className="w-full" data-testid="button-view-all-conversations">
-                      View all {conversations.length} conversations
+                      View all {conversations?.length || 0} conversations
                     </Button>
                   )}
                 </div>

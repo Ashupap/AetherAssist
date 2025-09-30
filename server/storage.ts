@@ -20,6 +20,7 @@ import {
   type Message,
   type InsertEscalation,
   type Escalation,
+  type UpdateEscalation,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, count, avg } from "drizzle-orm";
@@ -63,7 +64,7 @@ export interface IStorage {
   // Escalation operations
   getUserEscalations(userId: string): Promise<Escalation[]>;
   createEscalation(escalation: InsertEscalation): Promise<Escalation>;
-  updateEscalation(id: string, updates: Partial<InsertEscalation>): Promise<Escalation>;
+  updateEscalation(id: string, updates: UpdateEscalation, userId: string): Promise<Escalation | undefined>;
   
   // Analytics operations
   getChatbotStats(chatbotId: string): Promise<{
@@ -249,11 +250,14 @@ export class DatabaseStorage implements IStorage {
     return newEscalation;
   }
 
-  async updateEscalation(id: string, updates: Partial<InsertEscalation>): Promise<Escalation> {
+  async updateEscalation(id: string, updates: UpdateEscalation, userId: string): Promise<Escalation | undefined> {
     const [updated] = await db
       .update(escalations)
       .set(updates)
-      .where(eq(escalations.id, id))
+      .where(and(
+        eq(escalations.id, id),
+        eq(escalations.userId, userId)
+      ))
       .returning();
     return updated;
   }

@@ -11,6 +11,7 @@ import {
   insertConversationSchema,
   insertMessageSchema,
   insertEscalationSchema,
+  updateEscalationSchema,
 } from "@shared/schema";
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -190,6 +191,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.put('/api/escalations/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const updates = updateEscalationSchema.parse(req.body);
+      const escalation = await storage.updateEscalation(req.params.id, updates, userId);
+      if (!escalation) {
+        return res.status(404).json({ message: "Escalation not found or not authorized" });
+      }
+      res.json(escalation);
+    } catch (error) {
+      console.error("Error updating escalation:", error);
+      res.status(500).json({ message: "Failed to update escalation" });
+    }
+  });
+
   // Analytics routes
   app.get('/api/chatbots/:id/stats', isAuthenticated, async (req: any, res) => {
     try {
@@ -239,7 +255,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Get conversation history
       const messages = await storage.getConversationMessages(conversation.id);
       const context = messages.slice(-10).map(msg => ({
-        role: msg.sender === 'customer' ? 'user' : 'assistant' as const,
+        role: (msg.sender === 'customer' ? 'user' : 'assistant') as 'user' | 'assistant',
         content: msg.content,
       }));
 

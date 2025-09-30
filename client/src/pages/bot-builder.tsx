@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import type { Chatbot, ConversationFlow } from "@shared/schema";
 
 export default function BotBuilder() {
   const [selectedChatbot, setSelectedChatbot] = useState<string | null>(null);
@@ -24,11 +25,11 @@ export default function BotBuilder() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const { data: chatbots, isLoading } = useQuery({
+  const { data: chatbots, isLoading } = useQuery<Chatbot[]>({
     queryKey: ['/api/chatbots'],
   });
 
-  const { data: flows } = useQuery({
+  const { data: flows } = useQuery<ConversationFlow[]>({
     queryKey: ['/api/chatbots', selectedChatbot, 'flows'],
     enabled: !!selectedChatbot,
   });

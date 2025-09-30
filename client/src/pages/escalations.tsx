@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { useState } from "react";
+import type { Escalation, Conversation, UpdateEscalation } from "@shared/schema";
 
 export default function Escalations() {
   const [filterStatus, setFilterStatus] = useState('all');
@@ -20,16 +21,16 @@ export default function Escalations() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const { data: escalations, isLoading } = useQuery({
+  const { data: escalations, isLoading } = useQuery<Escalation[]>({
     queryKey: ['/api/escalations'],
   });
 
-  const { data: conversations } = useQuery({
+  const { data: conversations } = useQuery<Conversation[]>({
     queryKey: ['/api/conversations'],
   });
 
   const updateEscalationMutation = useMutation({
-    mutationFn: async ({ id, updates }: { id: string; updates: any }) => {
+    mutationFn: async ({ id, updates }: { id: string; updates: UpdateEscalation }) => {
       await apiRequest('PUT', `/api/escalations/${id}`, updates);
     },
     onSuccess: () => {
