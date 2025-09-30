@@ -148,6 +148,21 @@ export const teamChatbots = pgTable("team_chatbots", {
   assignedAt: timestamp("assigned_at").defaultNow(),
 });
 
+// Workflow triggers table
+export const workflowTriggers = pgTable("workflow_triggers", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  name: varchar("name").notNull(),
+  description: text("description"),
+  isActive: boolean("is_active").default(true),
+  triggerType: varchar("trigger_type").notNull(), // sentiment_low, keyword_match, escalation_needed, response_time_exceeded
+  condition: text("condition"), // JSON string with trigger conditions
+  actionType: varchar("action_type").notNull(), // create_escalation, assign_to_team, send_notification
+  actionConfig: text("action_config"), // JSON string with action configuration
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
   chatbots: many(chatbots),
@@ -266,6 +281,19 @@ export const insertTeamChatbotSchema = createInsertSchema(teamChatbots).omit({
   assignedAt: true,
 });
 
+export const insertWorkflowTriggerSchema = createInsertSchema(workflowTriggers).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const updateWorkflowTriggerSchema = insertWorkflowTriggerSchema.partial().omit({
+  userId: true,
+});
+
+export const triggerTypeSchema = z.enum(['sentiment_low', 'keyword_match', 'escalation_needed', 'response_time_exceeded']);
+export const actionTypeSchema = z.enum(['create_escalation', 'assign_to_team', 'send_notification']);
+
 // Types
 export type UpsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
@@ -290,3 +318,5 @@ export type InsertTeamMember = z.infer<typeof insertTeamMemberSchema>;
 export type TeamMember = typeof teamMembers.$inferSelect;
 export type InsertTeamChatbot = z.infer<typeof insertTeamChatbotSchema>;
 export type TeamChatbot = typeof teamChatbots.$inferSelect;
+export type InsertWorkflowTrigger = z.infer<typeof insertWorkflowTriggerSchema>;
+export type WorkflowTrigger = typeof workflowTriggers.$inferSelect;

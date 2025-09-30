@@ -10,6 +10,7 @@ import {
   teams,
   teamMembers,
   teamChatbots,
+  workflowTriggers,
   type User,
   type UpsertUser,
   type InsertChatbot,
@@ -33,6 +34,8 @@ import {
   type TeamMember,
   type InsertTeamChatbot,
   type TeamChatbot,
+  type InsertWorkflowTrigger,
+  type WorkflowTrigger,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, count, avg } from "drizzle-orm";
@@ -100,6 +103,14 @@ export interface IStorage {
   getTeamChatbots(teamId: string): Promise<(TeamChatbot & { chatbot: Chatbot })[]>;
   assignChatbotToTeam(assignment: InsertTeamChatbot): Promise<TeamChatbot>;
   unassignChatbotFromTeam(id: number): Promise<void>;
+  
+  // Workflow trigger operations
+  getUserWorkflowTriggers(userId: string): Promise<WorkflowTrigger[]>;
+  getWorkflowTrigger(id: string): Promise<WorkflowTrigger | undefined>;
+  createWorkflowTrigger(trigger: InsertWorkflowTrigger): Promise<WorkflowTrigger>;
+  updateWorkflowTrigger(id: string, updates: Partial<InsertWorkflowTrigger>): Promise<WorkflowTrigger>;
+  deleteWorkflowTrigger(id: string): Promise<void>;
+  getActiveWorkflowTriggers(userId: string): Promise<WorkflowTrigger[]>;
   
   // Analytics operations
   getChatbotStats(chatbotId: string): Promise<{
@@ -410,6 +421,44 @@ export class DatabaseStorage implements IStorage {
 
   async unassignChatbotFromTeam(id: number): Promise<void> {
     await db.delete(teamChatbots).where(eq(teamChatbots.id, id));
+  }
+
+  // Workflow trigger operations
+  async getUserWorkflowTriggers(userId: string): Promise<WorkflowTrigger[]> {
+    return await db.select().from(workflowTriggers)
+      .where(eq(workflowTriggers.userId, userId))
+      .orderBy(desc(workflowTriggers.createdAt));
+  }
+
+  async getWorkflowTrigger(id: string): Promise<WorkflowTrigger | undefined> {
+    const [trigger] = await db.select().from(workflowTriggers).where(eq(workflowTriggers.id, id));
+    return trigger;
+  }
+
+  async createWorkflowTrigger(trigger: InsertWorkflowTrigger): Promise<WorkflowTrigger> {
+    const [newTrigger] = await db.insert(workflowTriggers).values(trigger).returning();
+    return newTrigger;
+  }
+
+  async updateWorkflowTrigger(id: string, updates: Partial<InsertWorkflowTrigger>): Promise<WorkflowTrigger> {
+    const [updated] = await db
+      .update(workflowTriggers)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(workflowTriggers.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteWorkflowTrigger(id: string): Promise<void> {
+    await db.delete(workflowTriggers).where(eq(workflowTriggers.id, id));
+  }
+
+  async getActiveWorkflowTriggers(userId: string): Promise<WorkflowTrigger[]> {
+    return await db.select().from(workflowTriggers)
+      .where(and(
+        eq(workflowTriggers.userId, userId),
+        eq(workflowTriggers.isActive, true)
+      ));
   }
 
   // Analytics operations

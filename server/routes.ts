@@ -4,6 +4,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import { generateChatResponse, analyzeSentiment, extractKnowledgeFromDocument, extractEntities } from "./openai";
+import { executeWorkflows } from "./workflowEngine";
 import {
   insertChatbotSchema,
   insertConversationFlowSchema,
@@ -17,6 +18,8 @@ import {
   insertTeamMemberSchema,
   teamRoleSchema,
   insertTeamChatbotSchema,
+  insertWorkflowTriggerSchema,
+  updateWorkflowTriggerSchema,
 } from "@shared/schema";
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -341,15 +344,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
         content: aiResponse.response,
       });
 
-      // Check if escalation is needed
+      // Execute workflows based on message and sentiment
+      await executeWorkflows({
+        conversationId: conversation.id,
+        message: savedMessage,
+        conversation,
+        sentiment: sentimentAnalysis.rating,
+        sentimentConfidence: sentimentAnalysis.confidence,
+        entities,
+      }, chatbot.userId);
+
+      // Check if escalation is needed (with deduplication)
       if (aiResponse.needsEscalation || aiResponse.confidence < 0.3) {
-        await storage.createEscalation({
-          conversationId: conversation.id,
-          userId: chatbot.userId,
-          title: `Low confidence response - ${message.substring(0, 50)}...`,
-          description: `Customer message: ${message}\nBot confidence: ${aiResponse.confidence}`,
-          priority: 'medium',
-        });
+        const existingEscalations = await storage.getUserEscalations(chatbot.userId);
+        const hasOpenEscalation = existingEscalations.some(
+          esc => esc.conversationId === conversation.id && esc.status !== 'resolved'
+        );
+        
+        if (!hasOpenEscalation) {
+          await storage.createEscalation({
+            conversationId: conversation.id,
+            userId: chatbot.userId,
+            title: `Low confidence response - ${message.substring(0, 50)}...`,
+            description: `Customer message: ${message}\nBot confidence: ${aiResponse.confidence}`,
+            priority: 'medium',
+          });
+        }
 
         // Update conversation status
         await storage.updateConversation(conversation.id, { status: 'escalated' });
@@ -364,6 +384,86 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Chat error:", error);
       res.status(500).json({ message: "Chat service error" });
+    }
+  });
+
+  // Workflow trigger routes
+  app.get('/api/workflows', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const workflows = await storage.getUserWorkflowTriggers(userId);
+      res.json(workflows);
+    } catch (error) {
+      console.error("Error fetching workflows:", error);
+      res.status(500).json({ message: "Failed to fetch workflows" });
+    }
+  });
+
+  app.post('/api/workflows', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const workflowData = insertWorkflowTriggerSchema.parse({ ...req.body, userId });
+      const workflow = await storage.createWorkflowTrigger(workflowData);
+      res.json(workflow);
+    } catch (error) {
+      console.error("Error creating workflow:", error);
+      res.status(500).json({ message: "Failed to create workflow" });
+    }
+  });
+
+  app.get('/api/workflows/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const workflow = await storage.getWorkflowTrigger(req.params.id);
+      if (!workflow) {
+        return res.status(404).json({ message: "Workflow not found" });
+      }
+      if (workflow.userId !== userId) {
+        return res.status(403).json({ message: "Not authorized" });
+      }
+      res.json(workflow);
+    } catch (error) {
+      console.error("Error fetching workflow:", error);
+      res.status(500).json({ message: "Failed to fetch workflow" });
+    }
+  });
+
+  app.put('/api/workflows/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const workflow = await storage.getWorkflowTrigger(req.params.id);
+      if (!workflow) {
+        return res.status(404).json({ message: "Workflow not found" });
+      }
+      if (workflow.userId !== userId) {
+        return res.status(403).json({ message: "Not authorized" });
+      }
+
+      const updates = updateWorkflowTriggerSchema.parse(req.body);
+      const updated = await storage.updateWorkflowTrigger(req.params.id, updates);
+      res.json(updated);
+    } catch (error) {
+      console.error("Error updating workflow:", error);
+      res.status(500).json({ message: "Failed to update workflow" });
+    }
+  });
+
+  app.delete('/api/workflows/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const workflow = await storage.getWorkflowTrigger(req.params.id);
+      if (!workflow) {
+        return res.status(404).json({ message: "Workflow not found" });
+      }
+      if (workflow.userId !== userId) {
+        return res.status(403).json({ message: "Not authorized" });
+      }
+
+      await storage.deleteWorkflowTrigger(req.params.id);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting workflow:", error);
+      res.status(500).json({ message: "Failed to delete workflow" });
     }
   });
 
