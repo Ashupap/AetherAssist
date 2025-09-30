@@ -187,6 +187,38 @@ Preferred communication style: Simple, everyday language.
 
 **Future Enhancements**: Twilio signature verification, async processing for webhook reliability, media message support.
 
+### Facebook Messenger Integration
+
+**Service Provider**: Meta's Facebook Messenger Platform API for social media messaging support.
+
+**Configuration**: Environment variable-based setup:
+- `FACEBOOK_PAGE_ACCESS_TOKEN`: Page access token from Facebook App Dashboard
+- `FACEBOOK_VERIFY_TOKEN`: Custom verification token for webhook setup
+- `FACEBOOK_APP_SECRET`: App secret for webhook signature verification (optional)
+
+**Webhook Endpoints**:
+- GET `/api/messenger/webhook`: Webhook verification for Facebook to confirm endpoint ownership
+- POST `/api/messenger/webhook/:chatbotId`: Receives incoming Messenger messages
+
+**Message Flow**:
+- **Incoming Messages**: Parsed from Facebook webhook, customer identified by sender ID (PSID)
+- **Conversation Management**: Lookup or create conversations based on chatbot ID and sender ID
+- **Typing Indicators**: Visual feedback shown to users while bot processes message
+- **Full NLP Pipeline**: Language detection, translation, sentiment analysis, entity extraction
+- **AI Response Generation**: Context-aware responses using knowledge base and personality settings
+- **Outbound Messages**: Sent via Facebook Graph API with translation to customer's language
+
+**Features Supported**:
+- Text messages with automatic language translation
+- Typing indicators for improved user experience
+- Sentiment tracking and entity extraction from Messenger conversations
+- Automated workflow triggers based on message content
+- Escalation creation for low-confidence responses
+- Email notifications for Messenger-originated escalations
+- Early webhook response to prevent timeout issues
+
+**Future Enhancements**: POST webhook signature verification (X-Hub-Signature-256), idempotency checks using message IDs, echo message filtering to prevent loops, attachment and postback support.
+
 ## External Dependencies
 
 ### Third-Party Services
