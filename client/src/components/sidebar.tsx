@@ -1,9 +1,13 @@
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
+import type { users } from "@shared/schema";
+
+type User = typeof users.$inferSelect;
 
 export default function Sidebar() {
   const [location] = useLocation();
   const { user } = useAuth();
+  const typedUser = user as User | undefined;
 
   const menuItems = [
     { path: "/", icon: "fas fa-tachometer-alt", label: "Dashboard" },
@@ -17,7 +21,7 @@ export default function Sidebar() {
   ];
 
   return (
-    <aside className="w-64 bg-card border-r border-border hidden lg:block">
+    <aside className="w-64 bg-card border-r border-border hidden lg:block flex flex-col h-screen">
       <div className="p-6 border-b border-border">
         <div className="flex items-center space-x-3">
           <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center">
@@ -27,7 +31,7 @@ export default function Sidebar() {
         </div>
       </div>
       
-      <nav className="p-4 space-y-2">
+      <nav className="p-4 space-y-2 flex-1 overflow-y-auto">
         {menuItems.map((item) => (
           <Link 
             key={item.path} 
@@ -45,26 +49,26 @@ export default function Sidebar() {
         ))}
       </nav>
       
-      <div className="absolute bottom-4 left-4 right-4">
-        <div className="bg-muted rounded-lg p-4">
-          <div className="flex items-center space-x-3">
+      <div className="p-4 border-t border-border">
+        <div className="bg-muted rounded-lg p-3">
+          <div className="flex items-center space-x-3 mb-3">
             <img 
-              src={user?.profileImageUrl || "https://images.unsplash.com/photo-1494790108755-2616b612b786?w=40&h=40&fit=crop&crop=face"}
+              src={typedUser?.profileImageUrl || "https://images.unsplash.com/photo-1494790108755-2616b612b786?w=40&h=40&fit=crop&crop=face"}
               alt="User avatar" 
               className="w-10 h-10 rounded-full object-cover"
             />
-            <div>
-              <p className="text-sm font-medium" data-testid="user-name">
-                {user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : user?.email || 'User'}
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium truncate" data-testid="user-name">
+                {typedUser?.firstName ? `${typedUser.firstName} ${typedUser.lastName || ''}`.trim() : typedUser?.email || 'User'}
               </p>
-              <p className="text-xs text-muted-foreground" data-testid="user-email">
-                {user?.email || 'user@example.com'}
+              <p className="text-xs text-muted-foreground truncate" data-testid="user-email">
+                {typedUser?.email || 'user@example.com'}
               </p>
             </div>
           </div>
           <button 
             onClick={() => window.location.href = '/api/logout'}
-            className="w-full mt-3 text-xs text-muted-foreground hover:text-foreground transition-colors"
+            className="w-full px-3 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors"
             data-testid="button-logout"
           >
             Sign Out
