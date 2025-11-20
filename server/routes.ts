@@ -1,6 +1,7 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
+import "./types"; // Import session type extension
 import { storage } from "./storage";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import { generateChatResponse, analyzeSentiment, extractKnowledgeFromDocument, extractEntities, detectLanguage, translateText } from "./openai";
@@ -33,20 +34,187 @@ import {
   insertWorkflowTriggerSchema,
   updateWorkflowTriggerSchema,
 } from "@shared/schema";
+import { hashPassword, verifyPassword, generateResetToken, validateEmail, validatePassword } from "./auth";
+
+// Custom auth middleware (for email/password authentication)
+function requireAuth(req: any, res: any, next: any) {
+  if (!req.session?.userId) {
+    return res.status(401).json({ message: "Unauthorized" });
+  }
+  next();
+}
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Auth middleware
   await setupAuth(app);
 
-  // Auth routes
-  app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
+  // Auth routes (supports both Replit Auth and Custom Auth)
+  app.get('/api/auth/user', async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
-      const user = await storage.getUser(userId);
-      res.json(user);
+      // Check for custom auth session first
+      if (req.session?.userId) {
+        const user = await storage.getUser(req.session.userId);
+        return res.json(user);
+      }
+      
+      // Fallback to Replit Auth
+      if (req.user?.claims?.sub) {
+        const user = await storage.getUser(req.user.claims.sub);
+        return res.json(user);
+      }
+      
+      return res.status(401).json({ message: "Unauthorized" });
     } catch (error) {
       console.error("Error fetching user:", error);
       res.status(500).json({ message: "Failed to fetch user" });
+    }
+  });
+
+  // Custom Auth Routes
+  app.post('/api/auth/register', async (req, res) => {
+    try {
+      const { email, password, firstName, lastName } = req.body;
+
+      // Validate email
+      if (!validateEmail(email)) {
+        return res.status(400).json({ message: "Invalid email address" });
+      }
+
+      // Validate password
+      const passwordValidation = validatePassword(password);
+      if (!passwordValidation.valid) {
+        return res.status(400).json({ message: passwordValidation.message });
+      }
+
+      // Check if user already exists
+      const existingUser = await storage.getUserByEmail(email);
+      if (existingUser) {
+        return res.status(400).json({ message: "Email already registered" });
+      }
+
+      // Hash password and create user
+      const passwordHash = await hashPassword(password);
+      const user = await storage.createUser({
+        email,
+        firstName: firstName || '',
+        lastName: lastName || '',
+        passwordHash,
+        authProvider: 'custom',
+        emailVerified: true, // Auto-verify for now (add email verification later)
+      });
+
+      // Create session
+      req.session!.userId = user.id;
+
+      res.json({ message: "Registration successful", user: { id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName } });
+    } catch (error) {
+      console.error("Error during registration:", error);
+      res.status(500).json({ message: "Registration failed" });
+    }
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    try {
+      const { email, password } = req.body;
+
+      // Validate input
+      if (!email || !password) {
+        return res.status(400).json({ message: "Email and password are required" });
+      }
+
+      // Find user by email
+      const user = await storage.getUserByEmail(email);
+      if (!user || !user.passwordHash) {
+        return res.status(401).json({ message: "Invalid email or password" });
+      }
+
+      // Verify password
+      const isValid = await verifyPassword(password, user.passwordHash);
+      if (!isValid) {
+        return res.status(401).json({ message: "Invalid email or password" });
+      }
+
+      // Create session
+      req.session!.userId = user.id;
+
+      res.json({ message: "Login successful", user: { id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName } });
+    } catch (error) {
+      console.error("Error during login:", error);
+      res.status(500).json({ message: "Login failed" });
+    }
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    req.session?.destroy((err) => {
+      if (err) {
+        console.error("Error during logout:", err);
+        return res.status(500).json({ message: "Logout failed" });
+      }
+      res.json({ message: "Logout successful" });
+    });
+  });
+
+  app.post('/api/auth/forgot-password', async (req, res) => {
+    try {
+      const { email } = req.body;
+
+      // Validate email
+      if (!validateEmail(email)) {
+        return res.status(400).json({ message: "Invalid email address" });
+      }
+
+      // Find user
+      const user = await storage.getUserByEmail(email);
+      if (!user || user.authProvider !== 'custom') {
+        // Don't reveal if email exists
+        return res.json({ message: "If the email exists, a password reset link has been sent" });
+      }
+
+      // Generate reset token
+      const resetToken = generateResetToken();
+      const expiresAt = new Date(Date.now() + 3600000); // 1 hour from now
+
+      // Save token to database
+      await storage.setResetToken(user.id, resetToken, expiresAt);
+
+      // In production, send email with reset link
+      // For now, return token in response (for testing)
+      console.log(`Password reset token for ${email}: ${resetToken}`);
+      
+      res.json({ message: "If the email exists, a password reset link has been sent", resetToken }); // Remove resetToken in production
+    } catch (error) {
+      console.error("Error during forgot password:", error);
+      res.status(500).json({ message: "Password reset request failed" });
+    }
+  });
+
+  app.post('/api/auth/reset-password', async (req, res) => {
+    try {
+      const { token, newPassword } = req.body;
+
+      // Validate password
+      const passwordValidation = validatePassword(newPassword);
+      if (!passwordValidation.valid) {
+        return res.status(400).json({ message: passwordValidation.message });
+      }
+
+      // Find user by reset token
+      const user = await storage.getUserByResetToken(token);
+      if (!user) {
+        return res.status(400).json({ message: "Invalid or expired reset token" });
+      }
+
+      // Hash new password
+      const passwordHash = await hashPassword(newPassword);
+
+      // Update password and clear reset token
+      await storage.updateUserPassword(user.id, passwordHash);
+      await storage.clearResetToken(user.id);
+
+      res.json({ message: "Password reset successful" });
+    } catch (error) {
+      console.error("Error during password reset:", error);
+      res.status(500).json({ message: "Password reset failed" });
     }
   });
 

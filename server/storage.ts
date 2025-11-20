@@ -39,12 +39,18 @@ import {
   type WorkflowTrigger,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and, count, avg } from "drizzle-orm";
+import { eq, desc, and, count, avg, sql } from "drizzle-orm";
 
 export interface IStorage {
   // User operations
   getUser(id: string): Promise<User | undefined>;
+  getUserByEmail(email: string): Promise<User | undefined>;
   upsertUser(user: UpsertUser): Promise<User>;
+  createUser(user: UpsertUser & { passwordHash?: string }): Promise<User>;
+  updateUserPassword(userId: string, passwordHash: string): Promise<void>;
+  setResetToken(userId: string, resetToken: string, expiresAt: Date): Promise<void>;
+  getUserByResetToken(resetToken: string): Promise<User | undefined>;
+  clearResetToken(userId: string): Promise<void>;
   
   // Chatbot operations
   getUserChatbots(userId: string): Promise<Chatbot[]>;
@@ -153,6 +159,63 @@ export class DatabaseStorage implements IStorage {
       })
       .returning();
     return user;
+  }
+
+  async getUserByEmail(email: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.email, email));
+    return user;
+  }
+
+  async createUser(userData: UpsertUser & { passwordHash?: string }): Promise<User> {
+    const [user] = await db
+      .insert(users)
+      .values(userData)
+      .returning();
+    return user;
+  }
+
+  async updateUserPassword(userId: string, passwordHash: string): Promise<void> {
+    await db
+      .update(users)
+      .set({ 
+        passwordHash,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId));
+  }
+
+  async setResetToken(userId: string, resetToken: string, expiresAt: Date): Promise<void> {
+    await db
+      .update(users)
+      .set({ 
+        resetToken,
+        resetTokenExpiry: expiresAt,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId));
+  }
+
+  async getUserByResetToken(resetToken: string): Promise<User | undefined> {
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(and(
+        eq(users.resetToken, resetToken),
+        // Token must not be expired
+        sql`${users.resetTokenExpiry} > NOW()`
+      ));
+    return user;
+  }
+
+  async clearResetToken(userId: string): Promise<void> {
+    await db
+      .update(users)
+      .set({ 
+        resetToken: null,
+        resetTokenExpiry: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId));
   }
 
   // Chatbot operations

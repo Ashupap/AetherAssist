@@ -1,7 +1,10 @@
+import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
 export default function Landing() {
+  const [, setLocation] = useLocation();
+
   return (
     <div className="min-h-screen bg-background">
       {/* Header */}
@@ -14,7 +17,7 @@ export default function Landing() {
             <h1 className="text-xl font-bold text-foreground">ChatBot Pro</h1>
           </div>
           <Button 
-            onClick={() => window.location.href = '/api/login'}
+            onClick={() => setLocation('/login')}
             data-testid="button-login"
           >
             Sign In
@@ -37,7 +40,7 @@ export default function Landing() {
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Button 
               size="lg" 
-              onClick={() => window.location.href = '/api/login'}
+              onClick={() => setLocation('/register')}
               data-testid="button-get-started"
             >
               Get Started Free
