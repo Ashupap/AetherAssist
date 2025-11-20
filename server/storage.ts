@@ -473,6 +473,42 @@ export class DatabaseStorage implements IStorage {
     await db.delete(teamMembers).where(eq(teamMembers.id, id));
   }
 
+  async getUserHighestRole(userId: string): Promise<'owner' | 'admin' | 'manager' | 'agent' | null> {
+    // Check if user owns any team
+    const ownedTeams = await db.select().from(teams).where(eq(teams.ownerId, userId)).limit(1);
+    if (ownedTeams.length > 0) {
+      return 'owner';
+    }
+
+    // Check user's roles in teams they're a member of
+    const memberships = await db.select().from(teamMembers).where(eq(teamMembers.userId, userId));
+    
+    const roles = memberships.map(m => m.role);
+    if (roles.includes('admin')) return 'admin';
+    if (roles.includes('manager')) return 'manager';
+    if (roles.includes('agent')) return 'agent';
+    
+    return null;
+  }
+
+  async getUserRoleInTeam(userId: string, teamId: string): Promise<'owner' | 'admin' | 'manager' | 'agent' | null> {
+    // Check if user owns this team
+    const [team] = await db.select().from(teams).where(and(eq(teams.id, teamId), eq(teams.ownerId, userId)));
+    if (team) {
+      return 'owner';
+    }
+
+    // Check user's role as member
+    const [membership] = await db.select().from(teamMembers)
+      .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+    
+    if (membership) {
+      return membership.role as 'admin' | 'manager' | 'agent';
+    }
+
+    return null;
+  }
+
   async getUserTeamRole(userId: string, teamId: string): Promise<string | undefined> {
     // Check if owner
     const [team] = await db.select().from(teams)

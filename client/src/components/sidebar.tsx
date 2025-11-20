@@ -29,18 +29,18 @@ export default function Sidebar() {
       
       <nav className="p-4 space-y-2">
         {menuItems.map((item) => (
-          <Link key={item.path} href={item.path}>
-            <a 
-              className={`flex items-center space-x-3 px-3 py-2 rounded-md transition-colors ${
-                location === item.path 
-                  ? "bg-primary text-primary-foreground" 
-                  : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-              }`}
-              data-testid={`nav-${item.label.toLowerCase().replace(/\s+/g, '-')}`}
-            >
-              <i className={`${item.icon} w-5`}></i>
-              <span>{item.label}</span>
-            </a>
+          <Link 
+            key={item.path} 
+            href={item.path}
+            className={`flex items-center space-x-3 px-3 py-2 rounded-md transition-colors ${
+              location === item.path 
+                ? "bg-primary text-primary-foreground" 
+                : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+            }`}
+            data-testid={`nav-${item.label.toLowerCase().replace(/\s+/g, '-')}`}
+          >
+            <i className={`${item.icon} w-5`}></i>
+            <span>{item.label}</span>
           </Link>
         ))}
       </nav>

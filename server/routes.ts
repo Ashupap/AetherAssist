@@ -48,6 +48,78 @@ function requireAuth(req: any, res: any, next: any) {
   next();
 }
 
+async function requireRole(req: any, res: any, next: any, permission: keyof import('./auth').RBACPermissions) {
+  // Support both custom auth (session) and Replit auth (req.user)
+  const userId = req.session?.userId || req.user?.claims?.sub;
+  
+  if (!userId) {
+    return res.status(401).json({ message: "Unauthorized" });
+  }
+
+  try {
+    const role = await storage.getUserHighestRole(userId);
+    
+    if (!role) {
+      // User not in any team - allow access for backward compatibility
+      // In a full implementation, you'd create a default team for each user
+      return next();
+    }
+
+    const permissions = require('./auth').getRolePermissions(role);
+    
+    if (!permissions[permission]) {
+      return res.status(403).json({ message: "Forbidden: Insufficient permissions" });
+    }
+
+    next();
+  } catch (error) {
+    console.error("Error checking permissions:", error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+}
+
+// Team-specific permission check (validates user belongs to the team)
+async function requireTeamRole(req: any, res: any, next: any, permission: keyof import('./auth').RBACPermissions) {
+  const userId = req.session?.userId || req.user?.claims?.sub;
+  const teamId = req.params.teamId || req.params.id;
+  
+  if (!userId) {
+    return res.status(401).json({ message: "Unauthorized" });
+  }
+
+  if (!teamId) {
+    // No team context - fall back to general role check
+    return requireRole(req, res, next, permission);
+  }
+
+  try {
+    const role = await storage.getUserTeamRole(userId, teamId);
+    
+    if (!role) {
+      return res.status(403).json({ message: "Forbidden: You are not a member of this team" });
+    }
+
+    const permissions = require('./auth').getRolePermissions(role as any);
+    
+    if (!permissions[permission]) {
+      return res.status(403).json({ message: "Forbidden: Insufficient permissions" });
+    }
+
+    next();
+  } catch (error) {
+    console.error("Error checking team permissions:", error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+}
+
+// Helper functions for specific permissions
+const requireManageTeam = (req: any, res: any, next: any) => requireTeamRole(req, res, next, 'canManageTeam');
+const requireManageChatbots = (req: any, res: any, next: any) => requireRole(req, res, next, 'canManageChatbots');
+const requireManageKnowledgeBase = (req: any, res: any, next: any) => requireRole(req, res, next, 'canManageKnowledgeBase');
+const requireManageWorkflows = (req: any, res: any, next: any) => requireRole(req, res, next, 'canManageWorkflows');
+const requireViewAnalytics = (req: any, res: any, next: any) => requireRole(req, res, next, 'canViewAnalytics');
+const requireHandleEscalations = (req: any, res: any, next: any) => requireRole(req, res, next, 'canHandleEscalations');
+
 export async function registerRoutes(app: Express): Promise<Server> {
   // Auth middleware
   await setupAuth(app);
@@ -90,7 +162,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Check if user already exists
       const existingUser = await storage.getUserByEmail(email);
       if (existingUser) {
-        return res.status(400).json({ message: "Email already registered" });
+        // Provide helpful guidance for existing users
+        if (existingUser.authProvider === 'replit') {
+          return res.status(400).json({ 
+            message: "This email is already registered with Replit Auth. Please use the 'Continue with Replit' option to sign in." 
+          });
+        } else {
+          return res.status(400).json({ 
+            message: "Email already registered. Please sign in instead." 
+          });
+        }
       }
 
       // Hash password and create user
@@ -104,8 +185,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         emailVerified: true, // Auto-verify for now (add email verification later)
       });
 
-      // Create session
+      // Create session and ensure it's saved before responding
       req.session!.userId = user.id;
+      await new Promise<void>((resolve, reject) => {
+        req.session!.save((err) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
 
       res.json({ message: "Registration successful", user: { id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName } });
     } catch (error) {
@@ -129,6 +216,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Find user by email
       const user = await storage.getUserByEmail(email);
       if (!user || !user.passwordHash) {
+        // Check if this is a Replit Auth user
+        if (user && user.authProvider === 'replit') {
+          return res.status(401).json({ 
+            message: "This account uses Replit Auth. Please use the 'Continue with Replit' option to sign in." 
+          });
+        }
         return res.status(401).json({ message: "Invalid email or password" });
       }
 
@@ -138,8 +231,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: "Invalid email or password" });
       }
 
-      // Create session
+      // Create session and ensure it's saved before responding
       req.session!.userId = user.id;
+      await new Promise<void>((resolve, reject) => {
+        req.session!.save((err) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
 
       res.json({ message: "Login successful", user: { id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName } });
     } catch (error) {
@@ -241,7 +340,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/chatbots', isAuthenticated, async (req: any, res) => {
+  app.post('/api/chatbots', isAuthenticated, requireManageChatbots, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const chatbotData = insertChatbotSchema.parse({ ...req.body, userId });
@@ -266,7 +365,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/chatbots/:id', isAuthenticated, async (req: any, res) => {
+  app.put('/api/chatbots/:id', isAuthenticated, requireManageChatbots, async (req: any, res) => {
     try {
       const updates = req.body;
       const chatbot = await storage.updateChatbot(req.params.id, updates);
@@ -277,7 +376,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete('/api/chatbots/:id', isAuthenticated, async (req: any, res) => {
+  app.delete('/api/chatbots/:id', isAuthenticated, requireManageChatbots, async (req: any, res) => {
     try {
       await storage.deleteChatbot(req.params.id);
       res.json({ message: "Chatbot deleted" });
@@ -321,7 +420,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/knowledge-base', isAuthenticated, async (req: any, res) => {
+  app.post('/api/knowledge-base', isAuthenticated, requireManageKnowledgeBase, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const articleData = insertKnowledgeBaseArticleSchema.parse({ ...req.body, userId });
@@ -400,7 +499,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/escalations/:id', isAuthenticated, async (req: any, res) => {
+  app.put('/api/escalations/:id', isAuthenticated, requireHandleEscalations, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const user = await storage.getUser(userId);
@@ -1188,7 +1287,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/teams/:id', isAuthenticated, async (req: any, res) => {
+  app.put('/api/teams/:id', isAuthenticated, requireManageTeam, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const team = await storage.getTeam(req.params.id);
@@ -1210,7 +1309,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete('/api/teams/:id', isAuthenticated, async (req: any, res) => {
+  app.delete('/api/teams/:id', isAuthenticated, requireManageTeam, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const team = await storage.getTeam(req.params.id);
@@ -1247,7 +1346,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/teams/:teamId/members', isAuthenticated, async (req: any, res) => {
+  app.post('/api/teams/:teamId/members', isAuthenticated, requireManageTeam, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
@@ -1269,7 +1368,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/teams/:teamId/members/:memberId', isAuthenticated, async (req: any, res) => {
+  app.put('/api/teams/:teamId/members/:memberId', isAuthenticated, requireManageTeam, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
@@ -1286,7 +1385,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete('/api/teams/:teamId/members/:memberId', isAuthenticated, async (req: any, res) => {
+  app.delete('/api/teams/:teamId/members/:memberId', isAuthenticated, requireManageTeam, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const userRole = await storage.getUserTeamRole(userId, req.params.teamId);

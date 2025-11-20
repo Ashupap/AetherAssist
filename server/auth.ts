@@ -35,3 +35,70 @@ export function validatePassword(password: string): { valid: boolean; message?: 
   }
   return { valid: true };
 }
+
+export type TeamRole = 'owner' | 'admin' | 'manager' | 'agent';
+
+export interface RBACPermissions {
+  canManageTeam: boolean;
+  canManageChatbots: boolean;
+  canManageKnowledgeBase: boolean;
+  canManageWorkflows: boolean;
+  canViewAnalytics: boolean;
+  canHandleEscalations: boolean;
+  canViewConversations: boolean;
+}
+
+export function getRolePermissions(role: TeamRole): RBACPermissions {
+  switch (role) {
+    case 'owner':
+      return {
+        canManageTeam: true,
+        canManageChatbots: true,
+        canManageKnowledgeBase: true,
+        canManageWorkflows: true,
+        canViewAnalytics: true,
+        canHandleEscalations: true,
+        canViewConversations: true,
+      };
+    case 'admin':
+      return {
+        canManageTeam: true,
+        canManageChatbots: true,
+        canManageKnowledgeBase: true,
+        canManageWorkflows: true,
+        canViewAnalytics: true,
+        canHandleEscalations: true,
+        canViewConversations: true,
+      };
+    case 'manager':
+      return {
+        canManageTeam: false,
+        canManageChatbots: true,
+        canManageKnowledgeBase: true,
+        canManageWorkflows: true,
+        canViewAnalytics: true,
+        canHandleEscalations: true,
+        canViewConversations: true,
+      };
+    case 'agent':
+      return {
+        canManageTeam: false,
+        canManageChatbots: false,
+        canManageKnowledgeBase: false,
+        canManageWorkflows: false,
+        canViewAnalytics: false,
+        canHandleEscalations: true,
+        canViewConversations: true,
+      };
+    default:
+      return {
+        canManageTeam: false,
+        canManageChatbots: false,
+        canManageKnowledgeBase: false,
+        canManageWorkflows: false,
+        canViewAnalytics: false,
+        canHandleEscalations: false,
+        canViewConversations: false,
+      };
+  }
+}

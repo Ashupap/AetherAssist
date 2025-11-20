@@ -5,6 +5,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+
+import React from 'react';
 
 export default function Dashboard() {
   const { data: chatbots, isLoading: loadingChatbots } = useQuery({
@@ -37,6 +40,41 @@ export default function Dashboard() {
   const pendingEscalations = escalations?.filter(e => e.status === 'pending')?.length || 0;
   const recentConversations = conversations?.slice(0, 3) || [];
   const recentEscalations = escalations?.slice(0, 3) || [];
+
+  // Generate chart data from conversations
+  const chartData = React.useMemo(() => {
+    if (!conversations || conversations.length === 0) {
+      // Return sample data if no conversations
+      return [
+        { date: '6 days ago', conversations: 2 },
+        { date: '5 days ago', conversations: 5 },
+        { date: '4 days ago', conversations: 3 },
+        { date: '3 days ago', conversations: 7 },
+        { date: '2 days ago', conversations: 4 },
+        { date: 'Yesterday', conversations: 6 },
+        { date: 'Today', conversations: 3 },
+      ];
+    }
+
+    // Group conversations by date
+    const groupedByDate: Record<string, number> = {};
+    conversations.forEach((conv: any) => {
+      const date = new Date(conv.createdAt).toLocaleDateString();
+      groupedByDate[date] = (groupedByDate[date] || 0) + 1;
+    });
+
+    // Convert to chart format (last 7 days)
+    const last7Days = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date();
+      d.setDate(d.getDate() - (6 - i));
+      return d.toLocaleDateString();
+    });
+
+    return last7Days.map((date, index) => ({
+      date: index === 6 ? 'Today' : index === 5 ? 'Yesterday' : `${6 - index} days ago`,
+      conversations: groupedByDate[date] || 0,
+    }));
+  }, [conversations]);
 
   return (
     <div className="min-h-screen flex bg-background">
@@ -122,12 +160,35 @@ export default function Dashboard() {
                   </Select>
                 </CardHeader>
                 <CardContent>
-                  <div className="h-64 bg-muted rounded-lg flex items-center justify-center" data-testid="chart-conversation-volume">
-                    <div className="text-center text-muted-foreground">
-                      <i className="fas fa-chart-line text-4xl mb-2"></i>
-                      <p>Chart visualization would be implemented here</p>
-                      <p className="text-sm">Integration with Chart.js or similar library</p>
-                    </div>
+                  <div className="h-64" data-testid="chart-conversation-volume">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={chartData}>
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
+                        <XAxis 
+                          dataKey="date" 
+                          className="text-xs"
+                          tick={{ fill: 'hsl(var(--muted-foreground))' }}
+                        />
+                        <YAxis 
+                          className="text-xs"
+                          tick={{ fill: 'hsl(var(--muted-foreground))' }}
+                        />
+                        <Tooltip 
+                          contentStyle={{ 
+                            backgroundColor: 'hsl(var(--card))',
+                            border: '1px solid hsl(var(--border))',
+                            borderRadius: '8px',
+                          }}
+                        />
+                        <Line 
+                          type="monotone" 
+                          dataKey="conversations" 
+                          stroke="hsl(var(--primary))" 
+                          strokeWidth={2}
+                          dot={{ fill: 'hsl(var(--primary))' }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
                   </div>
                 </CardContent>
               </Card>
