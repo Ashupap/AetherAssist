@@ -9,14 +9,16 @@ Preferred communication style: Simple, everyday language.
 ## System Architecture
 
 ### UI/UX Decisions
-The frontend uses React with TypeScript and Vite. It features `shadcn/ui` components built on Radix UI, styled with Tailwind CSS, following a "new-york" design variant with a neutral color scheme and CSS variables for theming. Client-side routing is handled by Wouter, and state management for server data uses TanStack Query. Forms are managed with React Hook Form and Zod for validation.
+The frontend uses React with TypeScript and Vite. It features `shadcn/ui` components built on Radix UI, styled with Tailwind CSS, following a "new-york" design variant with a neutral color scheme and CSS variables for theming. Client-side routing is handled by Wouter, and state management for server data uses TanStack Query. Forms are managed with React Hook Form and Zod for validation. The Dashboard component follows React hooks rules with all hooks called before any conditional returns, preventing hooks order violations. Analytics visualizations use Recharts for the conversation volume LineChart with real data or sample fallback.
 
 ### Technical Implementations
 The backend is an Express.js server with TypeScript, using an ESM module format and a RESTful API design. It incorporates centralized error handling, custom request logging, and a comprehensive structured logging system for webhook operations, including metrics tracking and an analytics API. Real-time chat functionality is provided via a WebSocket server.
 
 The database uses Neon Serverless PostgreSQL with Drizzle ORM for type-safe operations and schema migrations. Key tables include `users`, `chatbots`, `conversationFlows`, `knowledgeBaseArticles`, `conversations`, `messages`, `escalations`, `extractedEntities`, `teams`, and `teamMembers`.
 
-Authentication is managed via Replit Auth (OIDC) and Passport.js, with PostgreSQL-backed session storage. Role-Based Access Control (RBAC) is implemented with `Owner`, `Admin`, `Manager`, and `Agent` roles, enforcing permissions at the team level.
+Authentication supports dual modes: custom email/password authentication with bcrypt hashing and session-based auth, alongside Replit Auth (OIDC) via Passport.js. Both use PostgreSQL-backed session storage. The isAuthenticated middleware checks req.session.userId (custom auth) first, then falls back to Replit Auth with token refresh. All protected routes use `const userId = req.session?.userId || req.user?.claims?.sub` for dual auth support.
+
+Role-Based Access Control (RBAC) is implemented with `Owner`, `Admin`, `Manager`, and `Agent` roles, enforcing permissions at the team level. The requireTeamRole middleware validates team membership via storage.getUserTeamRole(userId, teamId), preventing cross-team privilege escalation. POST /api/teams allows any authenticated user to create teams (no RBAC), while PUT/DELETE /api/teams/:id and team member management routes require team membership validation.
 
 AI/NLP integration leverages the OpenAI API (GPT-5) for generating chat responses, sentiment analysis, named entity recognition, and knowledge extraction from documents. Chatbots are configurable with personality parameters, maintain conversation context, and include fallbacks for API errors.
 

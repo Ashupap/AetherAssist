@@ -128,6 +128,12 @@ export async function setupAuth(app: Express) {
 }
 
 export const isAuthenticated: RequestHandler = async (req, res, next) => {
+  // Support custom auth sessions (email/password)
+  if (req.session?.userId) {
+    return next();
+  }
+  
+  // Support Replit Auth (OIDC)
   const user = req.user as any;
 
   if (!req.isAuthenticated() || !user.expires_at) {

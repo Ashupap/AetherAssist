@@ -29,19 +29,11 @@ export default function Dashboard() {
     enabled: !!firstChatbot,
   });
 
-  if (loadingChatbots) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-      </div>
-    );
-  }
-
   const pendingEscalations = escalations?.filter(e => e.status === 'pending')?.length || 0;
   const recentConversations = conversations?.slice(0, 3) || [];
   const recentEscalations = escalations?.slice(0, 3) || [];
 
-  // Generate chart data from conversations
+  // Generate chart data from conversations (moved before early return to avoid hooks order violation)
   const chartData = React.useMemo(() => {
     if (!conversations || conversations.length === 0) {
       // Return sample data if no conversations
@@ -75,6 +67,15 @@ export default function Dashboard() {
       conversations: groupedByDate[date] || 0,
     }));
   }, [conversations]);
+
+  // Loading state check moved after all hooks to prevent hooks order violation
+  if (loadingChatbots) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex bg-background">

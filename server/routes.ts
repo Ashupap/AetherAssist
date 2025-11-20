@@ -331,7 +331,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Chatbot routes
   app.get('/api/chatbots', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const chatbots = await storage.getUserChatbots(userId);
       res.json(chatbots);
     } catch (error) {
@@ -342,7 +342,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/chatbots', isAuthenticated, requireManageChatbots, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const chatbotData = insertChatbotSchema.parse({ ...req.body, userId });
       const chatbot = await storage.createChatbot(chatbotData);
       res.json(chatbot);
@@ -411,7 +411,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Knowledge base routes
   app.get('/api/knowledge-base', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const articles = await storage.getUserKnowledgeBaseArticles(userId);
       res.json(articles);
     } catch (error) {
@@ -422,7 +422,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/knowledge-base', isAuthenticated, requireManageKnowledgeBase, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const articleData = insertKnowledgeBaseArticleSchema.parse({ ...req.body, userId });
       const article = await storage.createKnowledgeBaseArticle(articleData);
       res.json(article);
@@ -446,7 +446,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Conversation routes
   app.get('/api/conversations', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const conversations = await storage.getUserConversations(userId);
       res.json(conversations);
     } catch (error) {
@@ -468,7 +468,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Escalation routes
   app.get('/api/escalations', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const escalations = await storage.getUserEscalations(userId);
       res.json(escalations);
     } catch (error) {
@@ -479,7 +479,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/escalations', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const user = await storage.getUser(userId);
       const escalationData = insertEscalationSchema.parse({ ...req.body, userId });
       const escalation = await storage.createEscalation(escalationData);
@@ -501,7 +501,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.put('/api/escalations/:id', isAuthenticated, requireHandleEscalations, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const user = await storage.getUser(userId);
       
       const previousEscalation = await storage.getUserEscalations(userId).then(
@@ -545,7 +545,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/analytics/teams/:teamId/stats', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
       if (!userRole) {
         return res.status(403).json({ message: "Not a team member" });
@@ -1166,7 +1166,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Workflow trigger routes
   app.get('/api/workflows', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const workflows = await storage.getUserWorkflowTriggers(userId);
       res.json(workflows);
     } catch (error) {
@@ -1177,7 +1177,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/workflows', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const workflowData = insertWorkflowTriggerSchema.parse({ ...req.body, userId });
       const workflow = await storage.createWorkflowTrigger(workflowData);
       res.json(workflow);
@@ -1189,7 +1189,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/workflows/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const workflow = await storage.getWorkflowTrigger(req.params.id);
       if (!workflow) {
         return res.status(404).json({ message: "Workflow not found" });
@@ -1206,7 +1206,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.put('/api/workflows/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const workflow = await storage.getWorkflowTrigger(req.params.id);
       if (!workflow) {
         return res.status(404).json({ message: "Workflow not found" });
@@ -1226,7 +1226,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete('/api/workflows/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const workflow = await storage.getWorkflowTrigger(req.params.id);
       if (!workflow) {
         return res.status(404).json({ message: "Workflow not found" });
@@ -1246,7 +1246,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Team management routes
   app.get('/api/teams', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const teams = await storage.getUserTeams(userId);
       res.json(teams);
     } catch (error) {
@@ -1257,7 +1257,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/teams', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const teamData = insertTeamSchema.parse({ ...req.body, ownerId: userId });
       const team = await storage.createTeam(teamData);
       res.json(team);
@@ -1269,7 +1269,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/teams/:id', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const team = await storage.getTeam(req.params.id);
       if (!team) {
         return res.status(404).json({ message: "Team not found" });
@@ -1289,7 +1289,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.put('/api/teams/:id', isAuthenticated, requireManageTeam, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const team = await storage.getTeam(req.params.id);
       if (!team) {
         return res.status(404).json({ message: "Team not found" });
@@ -1311,7 +1311,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete('/api/teams/:id', isAuthenticated, requireManageTeam, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const team = await storage.getTeam(req.params.id);
       if (!team) {
         return res.status(404).json({ message: "Team not found" });
@@ -1332,7 +1332,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Team member routes
   app.get('/api/teams/:teamId/members', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
       if (!userRole) {
         return res.status(403).json({ message: "Not a team member" });
@@ -1348,7 +1348,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/teams/:teamId/members', isAuthenticated, requireManageTeam, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
       if (userRole !== 'owner' && userRole !== 'admin') {
         return res.status(403).json({ message: "Only owners and admins can add members" });
@@ -1370,7 +1370,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.put('/api/teams/:teamId/members/:memberId', isAuthenticated, requireManageTeam, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
       if (userRole !== 'owner' && userRole !== 'admin') {
         return res.status(403).json({ message: "Only owners and admins can update member roles" });
@@ -1387,7 +1387,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete('/api/teams/:teamId/members/:memberId', isAuthenticated, requireManageTeam, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
       if (userRole !== 'owner' && userRole !== 'admin') {
         return res.status(403).json({ message: "Only owners and admins can remove members" });
@@ -1404,7 +1404,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Team chatbot assignment routes
   app.get('/api/teams/:teamId/chatbots', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
       if (!userRole) {
         return res.status(403).json({ message: "Not a team member" });
@@ -1420,7 +1420,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/teams/:teamId/chatbots', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
       if (userRole !== 'owner' && userRole !== 'admin') {
         return res.status(403).json({ message: "Only owners and admins can assign chatbots" });
@@ -1437,7 +1437,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete('/api/teams/:teamId/chatbots/:assignmentId', isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user.claims.sub;
+      const userId = req.session?.userId || req.user?.claims?.sub;
       const userRole = await storage.getUserTeamRole(userId, req.params.teamId);
       if (userRole !== 'owner' && userRole !== 'admin') {
         return res.status(403).json({ message: "Only owners and admins can unassign chatbots" });
