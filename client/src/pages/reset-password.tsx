@@ -1,28 +1,44 @@
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
+import { useMutation } from "@tanstack/react-query";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { resetPasswordSchema } from "@shared/schema";
+
+const resetFormSchema = resetPasswordSchema.extend({
+  confirmPassword: z.string(),
+}).refine((data) => data.newPassword === data.confirmPassword, {
+  message: "Passwords don't match",
+  path: ["confirmPassword"],
+});
 
 export default function ResetPassword() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
-  const [formData, setFormData] = useState({
-    newPassword: "",
-    confirmPassword: "",
-  });
-  const [isLoading, setIsLoading] = useState(false);
   const [token, setToken] = useState("");
 
+  const form = useForm<z.infer<typeof resetFormSchema>>({
+    resolver: zodResolver(resetFormSchema),
+    defaultValues: {
+      token: "",
+      newPassword: "",
+      confirmPassword: "",
+    },
+  });
+
   useEffect(() => {
-    // Get token from URL query params
     const params = new URLSearchParams(window.location.search);
     const resetToken = params.get("token");
     if (resetToken) {
       setToken(resetToken);
+      form.setValue("token", resetToken);
     } else {
       toast({
         title: "Invalid reset link",
@@ -31,52 +47,33 @@ export default function ResetPassword() {
       });
       setLocation("/login");
     }
-  }, [setLocation, toast]);
+  }, [setLocation, toast, form]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    
-    if (formData.newPassword !== formData.confirmPassword) {
-      toast({
-        title: "Passwords don't match",
-        description: "Please make sure your passwords match",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    setIsLoading(true);
-
-    try {
-      const response = await apiRequest("POST", "/api/auth/reset-password", {
-        token,
-        newPassword: formData.newPassword,
-      });
-
-      if (response.ok) {
-        toast({
-          title: "Password reset successful",
-          description: "You can now log in with your new password",
-        });
-        setLocation("/login");
-      } else {
-        const data = await response.json();
-        toast({
-          title: "Reset failed",
-          description: data.message || "Please try again",
-          variant: "destructive",
-        });
+  const resetPasswordMutation = useMutation({
+    mutationFn: async (data: z.infer<typeof resetFormSchema>) => {
+      const { confirmPassword, ...resetData } = data;
+      const response = await apiRequest("POST", "/api/auth/reset-password", resetData);
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || "Reset failed");
       }
-    } catch (error) {
+      return response.json();
+    },
+    onSuccess: () => {
       toast({
-        title: "Error",
-        description: "An error occurred. Please try again.",
+        title: "Password reset successful",
+        description: "You can now log in with your new password",
+      });
+      setLocation("/login");
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Reset failed",
+        description: error.message,
         variant: "destructive",
       });
-    } finally {
-      setIsLoading(false);
-    }
-  };
+    },
+  });
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background to-muted p-4">
@@ -87,58 +84,72 @@ export default function ResetPassword() {
             Enter your new password below
           </CardDescription>
         </CardHeader>
-        <form onSubmit={handleSubmit}>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="newPassword">New password</Label>
-              <Input
-                id="newPassword"
-                type="password"
-                placeholder="••••••••"
-                value={formData.newPassword}
-                onChange={(e) => setFormData({ ...formData, newPassword: e.target.value })}
-                required
-                data-testid="input-new-password"
+        <Form {...form}>
+          <form onSubmit={form.handleSubmit((data) => resetPasswordMutation.mutate(data))}>
+            <CardContent className="space-y-4">
+              <FormField
+                control={form.control}
+                name="newPassword"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>New password</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="password"
+                        placeholder="••••••••"
+                        data-testid="input-new-password"
+                        {...field}
+                      />
+                    </FormControl>
+                    <p className="text-xs text-muted-foreground">
+                      Must be at least 8 characters with uppercase, lowercase, and numbers
+                    </p>
+                    <FormMessage />
+                  </FormItem>
+                )}
               />
-              <p className="text-xs text-muted-foreground">
-                Must be at least 8 characters with uppercase, lowercase, and numbers
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="confirmPassword">Confirm password</Label>
-              <Input
-                id="confirmPassword"
-                type="password"
-                placeholder="••••••••"
-                value={formData.confirmPassword}
-                onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })}
-                required
-                data-testid="input-confirm-password"
+              <FormField
+                control={form.control}
+                name="confirmPassword"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Confirm password</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="password"
+                        placeholder="••••••••"
+                        data-testid="input-confirm-password"
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
               />
-            </div>
-          </CardContent>
-          <CardFooter className="flex flex-col space-y-4">
-            <Button
-              type="submit"
-              className="w-full"
-              disabled={isLoading}
-              data-testid="button-reset-password"
-            >
-              {isLoading ? "Resetting password..." : "Reset password"}
-            </Button>
-            <p className="text-sm text-center text-muted-foreground">
-              Remember your password?{" "}
-              <button
-                type="button"
-                onClick={() => setLocation("/login")}
-                className="text-primary hover:underline font-medium"
-                data-testid="link-login"
+            </CardContent>
+            <CardFooter className="flex flex-col space-y-4">
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={resetPasswordMutation.isPending}
+                data-testid="button-reset-password"
               >
-                Sign in
-              </button>
-            </p>
-          </CardFooter>
-        </form>
+                {resetPasswordMutation.isPending ? "Resetting password..." : "Reset password"}
+              </Button>
+              <p className="text-sm text-center text-muted-foreground">
+                Remember your password?{" "}
+                <button
+                  type="button"
+                  onClick={() => setLocation("/login")}
+                  className="text-primary hover:underline font-medium"
+                  data-testid="link-login"
+                >
+                  Sign in
+                </button>
+              </p>
+            </CardFooter>
+          </form>
+        </Form>
       </Card>
     </div>
   );

@@ -33,8 +33,12 @@ import {
   insertTeamChatbotSchema,
   insertWorkflowTriggerSchema,
   updateWorkflowTriggerSchema,
+  registerSchema,
+  loginSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
 } from "@shared/schema";
-import { hashPassword, verifyPassword, generateResetToken, validateEmail, validatePassword } from "./auth";
+import { hashPassword, verifyPassword, generateResetToken } from "./auth";
 
 // Custom auth middleware (for email/password authentication)
 function requireAuth(req: any, res: any, next: any) {
@@ -73,18 +77,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Custom Auth Routes
   app.post('/api/auth/register', async (req, res) => {
     try {
-      const { email, password, firstName, lastName } = req.body;
-
-      // Validate email
-      if (!validateEmail(email)) {
-        return res.status(400).json({ message: "Invalid email address" });
+      // Validate request body with Zod
+      const validationResult = registerSchema.safeParse(req.body);
+      if (!validationResult.success) {
+        return res.status(400).json({ 
+          message: validationResult.error.errors[0]?.message || "Invalid input" 
+        });
       }
 
-      // Validate password
-      const passwordValidation = validatePassword(password);
-      if (!passwordValidation.valid) {
-        return res.status(400).json({ message: passwordValidation.message });
-      }
+      const { email, password, firstName, lastName } = validationResult.data;
 
       // Check if user already exists
       const existingUser = await storage.getUserByEmail(email);
@@ -115,12 +116,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/auth/login', async (req, res) => {
     try {
-      const { email, password } = req.body;
-
-      // Validate input
-      if (!email || !password) {
-        return res.status(400).json({ message: "Email and password are required" });
+      // Validate request body with Zod
+      const validationResult = loginSchema.safeParse(req.body);
+      if (!validationResult.success) {
+        return res.status(400).json({ 
+          message: validationResult.error.errors[0]?.message || "Invalid input" 
+        });
       }
+
+      const { email, password } = validationResult.data;
 
       // Find user by email
       const user = await storage.getUserByEmail(email);
@@ -156,32 +160,37 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/auth/forgot-password', async (req, res) => {
     try {
-      const { email } = req.body;
-
-      // Validate email
-      if (!validateEmail(email)) {
-        return res.status(400).json({ message: "Invalid email address" });
+      // Validate request body with Zod
+      const validationResult = forgotPasswordSchema.safeParse(req.body);
+      if (!validationResult.success) {
+        return res.status(400).json({ 
+          message: validationResult.error.errors[0]?.message || "Invalid input" 
+        });
       }
+
+      const { email } = validationResult.data;
 
       // Find user
       const user = await storage.getUserByEmail(email);
-      if (!user || user.authProvider !== 'custom') {
-        // Don't reveal if email exists
-        return res.json({ message: "If the email exists, a password reset link has been sent" });
-      }
-
-      // Generate reset token
-      const resetToken = generateResetToken();
-      const expiresAt = new Date(Date.now() + 3600000); // 1 hour from now
-
-      // Save token to database
-      await storage.setResetToken(user.id, resetToken, expiresAt);
-
-      // In production, send email with reset link
-      // For now, return token in response (for testing)
-      console.log(`Password reset token for ${email}: ${resetToken}`);
       
-      res.json({ message: "If the email exists, a password reset link has been sent", resetToken }); // Remove resetToken in production
+      // Always return success message to prevent email enumeration
+      // Only generate token if user exists and uses custom auth
+      if (user && user.authProvider === 'custom' && user.passwordHash) {
+        // Generate reset token
+        const resetToken = generateResetToken();
+        const expiresAt = new Date(Date.now() + 3600000); // 1 hour from now
+
+        // Save token to database
+        await storage.setResetToken(user.id, resetToken, expiresAt);
+
+        // In production, send email with reset link
+        console.log(`Password reset token for ${email}: ${resetToken}`);
+        // TODO: Send email with reset link
+        // await sendPasswordResetEmail(user.email, resetToken);
+      }
+      
+      // Always return same message regardless of whether email exists
+      res.json({ message: "If the email exists, a password reset link has been sent" });
     } catch (error) {
       console.error("Error during forgot password:", error);
       res.status(500).json({ message: "Password reset request failed" });
@@ -190,15 +199,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/auth/reset-password', async (req, res) => {
     try {
-      const { token, newPassword } = req.body;
-
-      // Validate password
-      const passwordValidation = validatePassword(newPassword);
-      if (!passwordValidation.valid) {
-        return res.status(400).json({ message: passwordValidation.message });
+      // Validate request body with Zod
+      const validationResult = resetPasswordSchema.safeParse(req.body);
+      if (!validationResult.success) {
+        return res.status(400).json({ 
+          message: validationResult.error.errors[0]?.message || "Invalid input" 
+        });
       }
 
-      // Find user by reset token
+      const { token, newPassword } = validationResult.data;
+
+      // Find user by reset token (automatically checks expiry in storage method)
       const user = await storage.getUserByResetToken(token);
       if (!user) {
         return res.status(400).json({ message: "Invalid or expired reset token" });
