@@ -18,6 +18,7 @@ import Analytics from "@/pages/analytics";
 import Escalations from "@/pages/escalations";
 import ConversationHistory from "@/pages/conversation-history";
 import Settings from "@/pages/settings";
+import Teams from "@/pages/teams";
 
 function Router() {
   const { isAuthenticated, isLoading } = useAuth();
@@ -49,6 +50,7 @@ function Router() {
           <Route path="/analytics" component={Analytics} />
           <Route path="/escalations" component={Escalations} />
           <Route path="/conversation-history" component={ConversationHistory} />
+          <Route path="/teams" component={Teams} />
           <Route path="/settings" component={Settings} />
         </>
       )}

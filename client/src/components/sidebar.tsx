@@ -17,6 +17,7 @@ export default function Sidebar() {
     { path: "/analytics", icon: "fas fa-chart-bar", label: "Analytics" },
     { path: "/escalations", icon: "fas fa-exclamation-triangle", label: "Escalations" },
     { path: "/conversation-history", icon: "fas fa-history", label: "Conversation History" },
+    { path: "/teams", icon: "fas fa-users", label: "Teams" },
     { path: "/settings", icon: "fas fa-cog", label: "Settings" },
   ];
 

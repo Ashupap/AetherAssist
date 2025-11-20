@@ -38,7 +38,7 @@ import {
   forgotPasswordSchema,
   resetPasswordSchema,
 } from "@shared/schema";
-import { hashPassword, verifyPassword, generateResetToken } from "./auth";
+import { hashPassword, verifyPassword, generateResetToken, getRolePermissions } from "./auth";
 
 // Custom auth middleware (for email/password authentication)
 function requireAuth(req: any, res: any, next: any) {
@@ -65,7 +65,7 @@ async function requireRole(req: any, res: any, next: any, permission: keyof impo
       return next();
     }
 
-    const permissions = require('./auth').getRolePermissions(role);
+    const permissions = getRolePermissions(role);
     
     if (!permissions[permission]) {
       return res.status(403).json({ message: "Forbidden: Insufficient permissions" });
@@ -99,7 +99,7 @@ async function requireTeamRole(req: any, res: any, next: any, permission: keyof 
       return res.status(403).json({ message: "Forbidden: You are not a member of this team" });
     }
 
-    const permissions = require('./auth').getRolePermissions(role as any);
+    const permissions = getRolePermissions(role as any);
     
     if (!permissions[permission]) {
       return res.status(403).json({ message: "Forbidden: Insufficient permissions" });
