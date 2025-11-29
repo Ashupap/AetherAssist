@@ -16,7 +16,13 @@ The backend is an Express.js server with TypeScript, using an ESM module format 
 
 The database uses Neon Serverless PostgreSQL with Drizzle ORM for type-safe operations and schema migrations. Key tables include `users`, `chatbots`, `conversationFlows`, `knowledgeBaseArticles`, `conversations`, `messages`, `escalations`, `extractedEntities`, `teams`, and `teamMembers`.
 
-Authentication supports dual modes: custom email/password authentication with bcrypt hashing and session-based auth, alongside Replit Auth (OIDC) via Passport.js. Both use PostgreSQL-backed session storage. The isAuthenticated middleware checks req.session.userId (custom auth) first, then falls back to Replit Auth with token refresh. All protected routes use `const userId = req.session?.userId || req.user?.claims?.sub` for dual auth support.
+Authentication uses a custom email/password system with bcrypt hashing (cost factor 12) and PostgreSQL-backed session storage via connect-pg-simple. Key security features include:
+- Email verification required for new accounts (tokens stored in users table)
+- Refresh token rotation for "Remember Me" functionality (7-day expiry)
+- Rate limiting (5 attempts per 15 minutes) and account lockout (30 minutes after 5 failed attempts)
+- Secure session cookies (httpOnly, sameSite=strict, secure in production)
+- Password requirements: 8+ characters with uppercase, lowercase, number, and special character
+All protected routes use `req.session.userId` for user identification. The custom auth middleware is defined in `server/customAuth.ts`.
 
 Role-Based Access Control (RBAC) is implemented with `Owner`, `Admin`, `Manager`, and `Agent` roles, enforcing permissions at the team level. The requireTeamRole middleware validates team membership via storage.getUserTeamRole(userId, teamId), preventing cross-team privilege escalation. POST /api/teams allows any authenticated user to create teams (no RBAC), while PUT/DELETE /api/teams/:id and team member management routes require team membership validation.
 
@@ -36,7 +42,7 @@ The architecture emphasizes modularity, scalability, and resilience. Backend and
 ## External Dependencies
 
 ### Third-Party Services
-*   **Replit Platform Services**: Replit Auth (OIDC) for user authentication, Replit environment variables.
+*   **Replit Platform Services**: Replit environment variables for configuration.
 *   **OpenAI API**: Natural language processing, chatbot response generation, sentiment analysis, knowledge extraction.
 *   **Google Generative AI API**: Alternative AI provider supporting Gemini 2.5 Pro and Flash models.
 *   **Anthropic Claude API**: Alternative AI provider supporting Claude Opus 4.1 and Sonnet 4.5 models.
