@@ -26,21 +26,56 @@ export const sessions = pgTable(
   (table) => [index("IDX_session_expire").on(table.expire)],
 );
 
-// User storage table (supports both Replit Auth and Custom Auth)
+// User storage table (Custom Auth)
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  email: varchar("email").unique(), // Optional for backward compatibility
+  email: varchar("email").unique(),
   firstName: varchar("first_name"),
   lastName: varchar("last_name"),
   profileImageUrl: varchar("profile_image_url"),
-  passwordHash: varchar("password_hash"), // For custom auth (optional, null for Replit Auth users)
-  resetToken: varchar("reset_token"), // Password reset token
-  resetTokenExpiry: timestamp("reset_token_expiry"), // Token expiration
+  passwordHash: varchar("password_hash"), // Required for custom auth, validated at app level
+  resetToken: varchar("reset_token"),
+  resetTokenHash: varchar("reset_token_hash"), // Hashed version for secure storage
+  resetTokenExpiry: timestamp("reset_token_expiry"),
   emailVerified: boolean("email_verified").default(false),
-  authProvider: varchar("auth_provider").default("custom"), // 'custom' or 'replit'
+  emailVerificationToken: varchar("email_verification_token"),
+  emailVerificationExpiry: timestamp("email_verification_expiry"),
+  authProvider: varchar("auth_provider").default("custom"),
+  failedLoginAttempts: integer("failed_login_attempts").default(0),
+  lockedUntil: timestamp("locked_until"),
+  lastLoginAt: timestamp("last_login_at"),
+  lastLoginIp: varchar("last_login_ip"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
+
+// Refresh tokens for persistent sessions (Remember Me)
+export const refreshTokens = pgTable("refresh_tokens", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: 'cascade' }),
+  tokenHash: varchar("token_hash").notNull(), // Hashed refresh token
+  expiresAt: timestamp("expires_at").notNull(),
+  deviceInfo: varchar("device_info"), // Browser/device identifier
+  ipAddress: varchar("ip_address"),
+  isRevoked: boolean("is_revoked").default(false),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  index("IDX_refresh_token_user").on(table.userId),
+  index("IDX_refresh_token_expires").on(table.expiresAt),
+]);
+
+// Login attempts tracking for rate limiting
+export const loginAttempts = pgTable("login_attempts", {
+  id: serial("id").primaryKey(),
+  email: varchar("email").notNull(),
+  ipAddress: varchar("ip_address").notNull(),
+  success: boolean("success").default(false),
+  attemptedAt: timestamp("attempted_at").defaultNow(),
+}, (table) => [
+  index("IDX_login_attempts_email").on(table.email),
+  index("IDX_login_attempts_ip").on(table.ipAddress),
+  index("IDX_login_attempts_time").on(table.attemptedAt),
+]);
 
 // Chatbots table
 export const chatbots = pgTable("chatbots", {
@@ -355,14 +390,16 @@ export const registerSchema = z.object({
     .min(8, "Password must be at least 8 characters")
     .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
     .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-    .regex(/[0-9]/, "Password must contain at least one number"),
-  firstName: z.string().optional(),
-  lastName: z.string().optional(),
+    .regex(/[0-9]/, "Password must contain at least one number")
+    .regex(/[!@#$%^&*(),.?":{}|<>]/, "Password must contain at least one special character"),
+  firstName: z.string().min(1, "First name is required"),
+  lastName: z.string().min(1, "Last name is required"),
 });
 
 export const loginSchema = z.object({
   email: z.string().email("Invalid email address"),
   password: z.string().min(1, "Password is required"),
+  rememberMe: z.boolean().optional().default(false),
 });
 
 export const forgotPasswordSchema = z.object({
@@ -375,7 +412,27 @@ export const resetPasswordSchema = z.object({
     .min(8, "Password must be at least 8 characters")
     .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
     .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-    .regex(/[0-9]/, "Password must contain at least one number"),
+    .regex(/[0-9]/, "Password must contain at least one number")
+    .regex(/[!@#$%^&*(),.?":{}|<>]/, "Password must contain at least one special character"),
+});
+
+export const verifyEmailSchema = z.object({
+  token: z.string().min(1, "Verification token is required"),
+});
+
+export const resendVerificationSchema = z.object({
+  email: z.string().email("Invalid email address"),
+});
+
+// Refresh token schemas
+export const insertRefreshTokenSchema = createInsertSchema(refreshTokens).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertLoginAttemptSchema = createInsertSchema(loginAttempts).omit({
+  id: true,
+  attemptedAt: true,
 });
 
 // Types
@@ -408,3 +465,7 @@ export type InsertAiSettings = z.infer<typeof insertAiSettingsSchema>;
 export type UpdateAiSettings = z.infer<typeof updateAiSettingsSchema>;
 export type AiSettings = typeof aiSettings.$inferSelect;
 export type AiProvider = z.infer<typeof aiProviderSchema>;
+export type InsertRefreshToken = z.infer<typeof insertRefreshTokenSchema>;
+export type RefreshToken = typeof refreshTokens.$inferSelect;
+export type InsertLoginAttempt = z.infer<typeof insertLoginAttemptSchema>;
+export type LoginAttempt = typeof loginAttempts.$inferSelect;
