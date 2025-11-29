@@ -10,6 +10,7 @@ import Login from "@/pages/login";
 import Register from "@/pages/register";
 import ForgotPassword from "@/pages/forgot-password";
 import ResetPassword from "@/pages/reset-password";
+import VerifyEmail from "@/pages/verify-email";
 import Dashboard from "@/pages/dashboard";
 import BotBuilder from "@/pages/bot-builder";
 import KnowledgeBase from "@/pages/knowledge-base";
@@ -33,6 +34,7 @@ function Router() {
 
   return (
     <Switch>
+      <Route path="/verify-email" component={VerifyEmail} />
       {!isAuthenticated ? (
         <>
           <Route path="/" component={Landing} />
