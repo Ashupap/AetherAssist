@@ -4,7 +4,8 @@ import { WebSocketServer, WebSocket } from "ws";
 import "./types"; // Import session type extension
 import { storage } from "./storage";
 import { setupAuth, isAuthenticated } from "./customAuth";
-import { generateChatResponse, analyzeSentiment, extractKnowledgeFromDocument, extractEntities, detectLanguage, translateText } from "./openai";
+import { generateChatResponse, analyzeSentiment, extractEntities, detectLanguage, translateText } from "./aiService";
+import { extractKnowledgeFromDocument } from "./openai";
 import { executeWorkflows } from "./workflowEngine";
 import { sendEscalationEmail, sendEscalationStatusUpdateEmail } from "./emailService";
 import { parseWhatsAppWebhook, sendWhatsAppMessage, verifyTwilioSignature } from "./whatsappService";
@@ -930,6 +931,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Chatbot not found or inactive" });
       }
 
+      // Get user's AI settings for multi-provider support
+      const aiSettings = await storage.getUserAiSettings(chatbot.userId);
+
       // Get or create conversation
       let conversation;
       if (conversationId) {
@@ -946,13 +950,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Invalid conversation" });
       }
 
-      // Detect language and translate if needed
-      const detectedLang = await detectLanguage(message);
+      // Detect language and translate if needed (using user's AI provider settings)
+      const detectedLang = await detectLanguage(message, undefined, aiSettings || undefined);
       let translatedMessage = message;
       let originalMessage = null;
       
       if (chatbot.autoTranslate && detectedLang !== chatbot.defaultLanguage) {
-        translatedMessage = await translateText(message, detectedLang, chatbot.defaultLanguage);
+        translatedMessage = await translateText(message, detectedLang, chatbot.defaultLanguage, undefined, aiSettings || undefined);
         originalMessage = message;
       }
       
@@ -964,10 +968,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      // Analyze sentiment and extract entities from translated message
+      // Analyze sentiment and extract entities from translated message (using user's AI provider)
       const [sentimentAnalysis, entities] = await Promise.all([
-        analyzeSentiment(translatedMessage),
-        extractEntities(translatedMessage),
+        analyzeSentiment(translatedMessage, undefined, aiSettings || undefined),
+        extractEntities(translatedMessage, undefined, aiSettings || undefined),
       ]);
       
       // Save customer message with sentiment and language info
@@ -1014,7 +1018,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         .filter(article => article.status === 'active')
         .map(article => `${article.title}: ${article.content}`);
 
-      // Generate AI response
+      // Generate AI response (using user's configured AI provider)
       const personality = {
         tone: chatbot.personality || 'helpful and friendly',
         style: 'professional',
@@ -1026,7 +1030,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         translatedMessage,
         context,
         knowledgeBaseContent,
-        personality
+        personality,
+        undefined,
+        aiSettings || undefined
       );
 
       // Translate bot response back to customer's language if needed
@@ -1035,7 +1041,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       if (chatbot.autoTranslate && detectedLang !== chatbot.defaultLanguage) {
         botOriginalText = aiResponse.response;
-        botResponseText = await translateText(aiResponse.response, chatbot.defaultLanguage, detectedLang);
+        botResponseText = await translateText(aiResponse.response, chatbot.defaultLanguage, detectedLang, undefined, aiSettings || undefined);
       }
 
       // Save bot response
