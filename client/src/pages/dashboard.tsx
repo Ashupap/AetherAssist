@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import Sidebar from "@/components/sidebar";
 import StatsCard from "@/components/stats-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,6 +11,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import React from 'react';
 
 export default function Dashboard() {
+  const [, setLocation] = useLocation();
   const { data: chatbots, isLoading: loadingChatbots } = useQuery({
     queryKey: ['/api/chatbots'],
   });
@@ -98,7 +100,7 @@ export default function Dashboard() {
                   </span>
                 )}
               </button>
-              <Button data-testid="button-create-bot">
+              <Button data-testid="button-create-bot" onClick={() => setLocation("/bot-builder")}>
                 <i className="fas fa-plus mr-2"></i>
                 Create Bot
               </Button>
