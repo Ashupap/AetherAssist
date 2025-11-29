@@ -101,7 +101,7 @@ export default function KnowledgeBase() {
 
   const activeArticles = articles?.filter((article: any) => article.status === 'active') || [];
   const draftArticles = articles?.filter((article: any) => article.status === 'draft') || [];
-  const categories = [...new Set(articles?.map((article: any) => article.category))];
+  const categories = [...new Set(articles?.map((article: any) => article.category).filter((c: any) => c && c.trim() !== ''))];
 
   return (
     <div className="min-h-screen flex bg-background">
@@ -275,9 +275,9 @@ export default function KnowledgeBase() {
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="all">All</SelectItem>
-                        {categories.map((category) => (
+                        {categories.map((category) => category ? (
                           <SelectItem key={category} value={category}>{category}</SelectItem>
-                        ))}
+                        ) : null)}
                       </SelectContent>
                     </Select>
                   </div>
