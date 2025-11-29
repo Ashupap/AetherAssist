@@ -55,6 +55,8 @@ export const chatbots = pgTable("chatbots", {
   supportedLanguages: text("supported_languages").array().default(sql`ARRAY['en']`),
   defaultLanguage: varchar("default_language").default("en"),
   autoTranslate: boolean("auto_translate").default(false),
+  aiProvider: varchar("ai_provider").default("default"), // openai, gemini, claude, or "default" (use org settings)
+  aiModel: varchar("ai_model"), // Specific model like gpt-5, gemini-2.5-pro, claude-sonnet-4-5
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -182,6 +184,24 @@ export const workflowTriggers = pgTable("workflow_triggers", {
   condition: text("condition"), // JSON string with trigger conditions
   actionType: varchar("action_type").notNull(), // create_escalation, assign_to_team, send_notification
   actionConfig: text("action_config"), // JSON string with action configuration
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// AI Settings table - Organization-level AI provider configuration
+export const aiSettings = pgTable("ai_settings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id).unique(),
+  defaultProvider: varchar("default_provider").notNull().default("openai"), // openai, gemini, claude
+  defaultModel: varchar("default_model").notNull().default("gpt-5"),
+  fallbackProvider: varchar("fallback_provider"), // Optional fallback when primary fails
+  fallbackModel: varchar("fallback_model"),
+  openaiEnabled: boolean("openai_enabled").default(true),
+  geminiEnabled: boolean("gemini_enabled").default(false),
+  claudeEnabled: boolean("claude_enabled").default(false),
+  openaiApiKey: varchar("openai_api_key"), // Encrypted, optional custom key
+  geminiApiKey: varchar("gemini_api_key"), // Encrypted, optional custom key
+  claudeApiKey: varchar("claude_api_key"), // Encrypted, optional custom key
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -317,6 +337,17 @@ export const updateWorkflowTriggerSchema = insertWorkflowTriggerSchema.partial()
 export const triggerTypeSchema = z.enum(['sentiment_low', 'keyword_match', 'escalation_needed', 'response_time_exceeded']);
 export const actionTypeSchema = z.enum(['create_escalation', 'assign_to_team', 'send_notification']);
 
+// AI Settings schemas
+export const aiProviderSchema = z.enum(['openai', 'gemini', 'claude', 'default']);
+export const insertAiSettingsSchema = createInsertSchema(aiSettings).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export const updateAiSettingsSchema = insertAiSettingsSchema.partial().omit({
+  userId: true,
+});
+
 // Auth schemas
 export const registerSchema = z.object({
   email: z.string().email("Invalid email address"),
@@ -373,3 +404,7 @@ export type InsertTeamChatbot = z.infer<typeof insertTeamChatbotSchema>;
 export type TeamChatbot = typeof teamChatbots.$inferSelect;
 export type InsertWorkflowTrigger = z.infer<typeof insertWorkflowTriggerSchema>;
 export type WorkflowTrigger = typeof workflowTriggers.$inferSelect;
+export type InsertAiSettings = z.infer<typeof insertAiSettingsSchema>;
+export type UpdateAiSettings = z.infer<typeof updateAiSettingsSchema>;
+export type AiSettings = typeof aiSettings.$inferSelect;
+export type AiProvider = z.infer<typeof aiProviderSchema>;

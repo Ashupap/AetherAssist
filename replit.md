@@ -20,7 +20,7 @@ Authentication supports dual modes: custom email/password authentication with bc
 
 Role-Based Access Control (RBAC) is implemented with `Owner`, `Admin`, `Manager`, and `Agent` roles, enforcing permissions at the team level. The requireTeamRole middleware validates team membership via storage.getUserTeamRole(userId, teamId), preventing cross-team privilege escalation. POST /api/teams allows any authenticated user to create teams (no RBAC), while PUT/DELETE /api/teams/:id and team member management routes require team membership validation.
 
-AI/NLP integration leverages the OpenAI API (GPT-5) for generating chat responses, sentiment analysis, named entity recognition, and knowledge extraction from documents. Chatbots are configurable with personality parameters, maintain conversation context, and include fallbacks for API errors.
+AI/NLP integration uses a multi-provider architecture supporting OpenAI (GPT-5, GPT-4.1), Google Gemini (2.5 Pro, Flash), and Anthropic Claude (Opus 4.1, Sonnet 4.5). The `server/aiService.ts` implements a unified `AIProvider` interface with provider-specific adapters and an `AIOrchestrator` for fallback management. Users can configure default and fallback providers via the "AI & Models" tab in Settings. Per-chatbot overrides are supported via `aiProvider` and `aiModel` fields. The `aiSettings` table stores user-level AI configuration including enabled providers, API keys (encrypted), and fallback chains. Features include chat response generation, sentiment analysis, named entity recognition, language detection, and translation.
 
 Multilingual support is provided through OpenAI for automatic language detection and real-time translation, allowing chatbots to process and respond in multiple languages while storing original and translated content.
 
@@ -38,6 +38,8 @@ The architecture emphasizes modularity, scalability, and resilience. Backend and
 ### Third-Party Services
 *   **Replit Platform Services**: Replit Auth (OIDC) for user authentication, Replit environment variables.
 *   **OpenAI API**: Natural language processing, chatbot response generation, sentiment analysis, knowledge extraction.
+*   **Google Generative AI API**: Alternative AI provider supporting Gemini 2.5 Pro and Flash models.
+*   **Anthropic Claude API**: Alternative AI provider supporting Claude Opus 4.1 and Sonnet 4.5 models.
 *   **Neon Database**: Serverless PostgreSQL hosting with WebSocket-based connections.
 *   **Twilio WhatsApp Business API**: WhatsApp messaging integration.
 *   **Meta's Facebook Messenger Platform API**: Facebook Messenger integration.

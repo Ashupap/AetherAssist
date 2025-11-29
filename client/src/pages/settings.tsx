@@ -1,21 +1,44 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Sidebar from "@/components/sidebar";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
+import { Bot, Loader2, CheckCircle, XCircle, Key, AlertTriangle } from "lucide-react";
+
+interface AIProvider {
+  id: string;
+  name: string;
+  models: string[];
+  default: string;
+}
+
+interface AISettings {
+  id: string;
+  userId: string;
+  defaultProvider: string;
+  defaultModel: string;
+  fallbackProvider: string | null;
+  fallbackModel: string | null;
+  openaiEnabled: boolean;
+  openaiApiKey: string | null;
+  claudeEnabled: boolean;
+  claudeApiKey: string | null;
+  geminiEnabled: boolean;
+  geminiApiKey: string | null;
+}
 
 export default function Settings() {
   const { user } = useAuth();
   const { toast } = useToast();
-  const queryClient = useQueryClient();
 
   const [generalSettings, setGeneralSettings] = useState({
     companyName: 'My Company',
@@ -39,6 +62,68 @@ export default function Settings() {
     rateLimit: 1000,
     enableWebhooks: false,
   });
+
+  const [aiSettings, setAiSettings] = useState<AISettings>({
+    id: '',
+    userId: '',
+    defaultProvider: 'openai',
+    defaultModel: 'gpt-5',
+    fallbackProvider: null,
+    fallbackModel: null,
+    openaiEnabled: true,
+    openaiApiKey: null,
+    claudeEnabled: false,
+    claudeApiKey: null,
+    geminiEnabled: false,
+    geminiApiKey: null,
+  });
+
+  const [newApiKeys, setNewApiKeys] = useState({
+    openai: '',
+    claude: '',
+    gemini: '',
+  });
+
+  const { data: providers = [] } = useQuery<AIProvider[]>({
+    queryKey: ['/api/ai/providers'],
+    select: (data: any) => data.providers || [],
+  });
+
+  const { data: existingSettings, isLoading: settingsLoading } = useQuery<AISettings>({
+    queryKey: ['/api/ai/settings'],
+  });
+
+  useEffect(() => {
+    if (existingSettings) {
+      setAiSettings(existingSettings);
+    }
+  }, [existingSettings]);
+
+  const updateAiSettingsMutation = useMutation({
+    mutationFn: async (data: Partial<AISettings> & { openaiApiKey?: string; claudeApiKey?: string; geminiApiKey?: string }) => {
+      await apiRequest('PUT', '/api/ai/settings', data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/ai/settings'] });
+      toast({
+        title: "Success",
+        description: "AI settings updated successfully",
+      });
+      setNewApiKeys({ openai: '', claude: '', gemini: '' });
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to update AI settings",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const getModelsForProvider = (providerId: string) => {
+    const provider = providers.find(p => p.id === providerId);
+    return provider?.models || [];
+  };
 
   const updateSettingsMutation = useMutation({
     mutationFn: async (data: any) => {
@@ -97,8 +182,9 @@ export default function Settings() {
 
         <div className="p-6">
           <Tabs defaultValue="general" className="space-y-6">
-            <TabsList className="grid w-full grid-cols-5">
+            <TabsList className="grid w-full grid-cols-6">
               <TabsTrigger value="general" data-testid="tab-general">General</TabsTrigger>
+              <TabsTrigger value="ai" data-testid="tab-ai">AI & Models</TabsTrigger>
               <TabsTrigger value="notifications" data-testid="tab-notifications">Notifications</TabsTrigger>
               <TabsTrigger value="api" data-testid="tab-api">API & Integrations</TabsTrigger>
               <TabsTrigger value="billing" data-testid="tab-billing">Billing</TabsTrigger>
@@ -196,6 +282,288 @@ export default function Settings() {
                     data-testid="button-save-general"
                   >
                     Save Changes
+                  </Button>
+                </CardContent>
+              </Card>
+            </TabsContent>
+
+            {/* AI & Models Settings */}
+            <TabsContent value="ai" className="space-y-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Bot className="h-5 w-5" />
+                    AI Provider Configuration
+                  </CardTitle>
+                  <CardDescription>
+                    Configure AI providers for your chatbots. Enable multiple providers for redundancy and choose default models.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-6">
+                  {settingsLoading ? (
+                    <div className="flex items-center justify-center py-8">
+                      <Loader2 className="h-6 w-6 animate-spin" />
+                    </div>
+                  ) : (
+                    <>
+                      {/* Default Provider Selection */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <Label htmlFor="defaultProvider">Default AI Provider</Label>
+                          <Select
+                            value={aiSettings.defaultProvider}
+                            onValueChange={(value) => setAiSettings(prev => ({ ...prev, defaultProvider: value }))}
+                          >
+                            <SelectTrigger data-testid="select-default-provider">
+                              <SelectValue placeholder="Select provider" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {providers.map((provider) => (
+                                <SelectItem key={provider.id} value={provider.id}>
+                                  {provider.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div>
+                          <Label htmlFor="defaultModel">Default Model</Label>
+                          <Select
+                            value={aiSettings.defaultModel}
+                            onValueChange={(value) => setAiSettings(prev => ({ ...prev, defaultModel: value }))}
+                          >
+                            <SelectTrigger data-testid="select-default-model">
+                              <SelectValue placeholder="Select model" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {getModelsForProvider(aiSettings.defaultProvider).map((model) => (
+                                <SelectItem key={model} value={model}>
+                                  {model}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+
+                      {/* Fallback Provider Selection */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <Label htmlFor="fallbackProvider">Fallback Provider (Optional)</Label>
+                          <Select
+                            value={aiSettings.fallbackProvider || 'none'}
+                            onValueChange={(value) => setAiSettings(prev => ({ 
+                              ...prev, 
+                              fallbackProvider: value === 'none' ? null : value 
+                            }))}
+                          >
+                            <SelectTrigger data-testid="select-fallback-provider">
+                              <SelectValue placeholder="Select fallback" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="none">None</SelectItem>
+                              {providers.filter(p => p.id !== aiSettings.defaultProvider).map((provider) => (
+                                <SelectItem key={provider.id} value={provider.id}>
+                                  {provider.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <p className="text-sm text-muted-foreground mt-1">
+                            Used when the primary provider fails
+                          </p>
+                        </div>
+                        {aiSettings.fallbackProvider && (
+                          <div>
+                            <Label htmlFor="fallbackModel">Fallback Model</Label>
+                            <Select
+                              value={aiSettings.fallbackModel || ''}
+                              onValueChange={(value) => setAiSettings(prev => ({ ...prev, fallbackModel: value }))}
+                            >
+                              <SelectTrigger data-testid="select-fallback-model">
+                                <SelectValue placeholder="Select model" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {getModelsForProvider(aiSettings.fallbackProvider).map((model) => (
+                                  <SelectItem key={model} value={model}>
+                                    {model}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </CardContent>
+              </Card>
+
+              {/* Provider API Keys */}
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Key className="h-5 w-5" />
+                    Provider API Keys
+                  </CardTitle>
+                  <CardDescription>
+                    Configure API keys for each AI provider. Keys are stored securely and encrypted.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-6">
+                  {/* OpenAI */}
+                  <div className="border rounded-lg p-4 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="h-10 w-10 bg-green-100 dark:bg-green-900 rounded-lg flex items-center justify-center">
+                          <span className="text-green-600 dark:text-green-400 font-bold">O</span>
+                        </div>
+                        <div>
+                          <h4 className="font-medium">OpenAI</h4>
+                          <p className="text-sm text-muted-foreground">GPT-5, GPT-4.1, and more</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        {aiSettings.openaiApiKey ? (
+                          <span className="text-sm text-green-600 flex items-center gap-1">
+                            <CheckCircle className="h-4 w-4" /> Configured
+                          </span>
+                        ) : (
+                          <span className="text-sm text-yellow-600 flex items-center gap-1">
+                            <AlertTriangle className="h-4 w-4" /> Using Default
+                          </span>
+                        )}
+                        <Switch
+                          checked={aiSettings.openaiEnabled}
+                          onCheckedChange={(checked) => setAiSettings(prev => ({ ...prev, openaiEnabled: checked }))}
+                          data-testid="switch-openai-enabled"
+                        />
+                      </div>
+                    </div>
+                    {aiSettings.openaiEnabled && (
+                      <div>
+                        <Label htmlFor="openaiApiKey">API Key (Optional - Uses platform key if not set)</Label>
+                        <Input
+                          id="openaiApiKey"
+                          type="password"
+                          placeholder="sk-..."
+                          value={newApiKeys.openai}
+                          onChange={(e) => setNewApiKeys(prev => ({ ...prev, openai: e.target.value }))}
+                          data-testid="input-openai-api-key"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Google Gemini */}
+                  <div className="border rounded-lg p-4 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="h-10 w-10 bg-blue-100 dark:bg-blue-900 rounded-lg flex items-center justify-center">
+                          <span className="text-blue-600 dark:text-blue-400 font-bold">G</span>
+                        </div>
+                        <div>
+                          <h4 className="font-medium">Google Gemini</h4>
+                          <p className="text-sm text-muted-foreground">Gemini 2.5 Pro, Flash, and more</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        {aiSettings.geminiApiKey ? (
+                          <span className="text-sm text-green-600 flex items-center gap-1">
+                            <CheckCircle className="h-4 w-4" /> Configured
+                          </span>
+                        ) : !aiSettings.geminiEnabled ? null : (
+                          <span className="text-sm text-red-600 flex items-center gap-1">
+                            <XCircle className="h-4 w-4" /> Key Required
+                          </span>
+                        )}
+                        <Switch
+                          checked={aiSettings.geminiEnabled}
+                          onCheckedChange={(checked) => setAiSettings(prev => ({ ...prev, geminiEnabled: checked }))}
+                          data-testid="switch-gemini-enabled"
+                        />
+                      </div>
+                    </div>
+                    {aiSettings.geminiEnabled && (
+                      <div>
+                        <Label htmlFor="geminiApiKey">API Key</Label>
+                        <Input
+                          id="geminiApiKey"
+                          type="password"
+                          placeholder="AIza..."
+                          value={newApiKeys.gemini}
+                          onChange={(e) => setNewApiKeys(prev => ({ ...prev, gemini: e.target.value }))}
+                          data-testid="input-gemini-api-key"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Anthropic Claude */}
+                  <div className="border rounded-lg p-4 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="h-10 w-10 bg-orange-100 dark:bg-orange-900 rounded-lg flex items-center justify-center">
+                          <span className="text-orange-600 dark:text-orange-400 font-bold">C</span>
+                        </div>
+                        <div>
+                          <h4 className="font-medium">Anthropic Claude</h4>
+                          <p className="text-sm text-muted-foreground">Claude Opus 4.1, Sonnet 4.5, and more</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        {aiSettings.claudeApiKey ? (
+                          <span className="text-sm text-green-600 flex items-center gap-1">
+                            <CheckCircle className="h-4 w-4" /> Configured
+                          </span>
+                        ) : !aiSettings.claudeEnabled ? null : (
+                          <span className="text-sm text-red-600 flex items-center gap-1">
+                            <XCircle className="h-4 w-4" /> Key Required
+                          </span>
+                        )}
+                        <Switch
+                          checked={aiSettings.claudeEnabled}
+                          onCheckedChange={(checked) => setAiSettings(prev => ({ ...prev, claudeEnabled: checked }))}
+                          data-testid="switch-claude-enabled"
+                        />
+                      </div>
+                    </div>
+                    {aiSettings.claudeEnabled && (
+                      <div>
+                        <Label htmlFor="claudeApiKey">API Key</Label>
+                        <Input
+                          id="claudeApiKey"
+                          type="password"
+                          placeholder="sk-ant-..."
+                          value={newApiKeys.claude}
+                          onChange={(e) => setNewApiKeys(prev => ({ ...prev, claude: e.target.value }))}
+                          data-testid="input-claude-api-key"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <Button
+                    onClick={() => {
+                      const updates: any = {
+                        defaultProvider: aiSettings.defaultProvider,
+                        defaultModel: aiSettings.defaultModel,
+                        fallbackProvider: aiSettings.fallbackProvider,
+                        fallbackModel: aiSettings.fallbackModel,
+                        openaiEnabled: aiSettings.openaiEnabled,
+                        claudeEnabled: aiSettings.claudeEnabled,
+                        geminiEnabled: aiSettings.geminiEnabled,
+                      };
+                      if (newApiKeys.openai) updates.openaiApiKey = newApiKeys.openai;
+                      if (newApiKeys.claude) updates.claudeApiKey = newApiKeys.claude;
+                      if (newApiKeys.gemini) updates.geminiApiKey = newApiKeys.gemini;
+                      updateAiSettingsMutation.mutate(updates);
+                    }}
+                    disabled={updateAiSettingsMutation.isPending}
+                    data-testid="button-save-ai-settings"
+                  >
+                    {updateAiSettingsMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                    Save AI Settings
                   </Button>
                 </CardContent>
               </Card>

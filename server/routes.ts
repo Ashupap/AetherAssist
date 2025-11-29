@@ -37,7 +37,10 @@ import {
   loginSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
+  insertAiSettingsSchema,
+  updateAiSettingsSchema,
 } from "@shared/schema";
+import { getAvailableModels } from "./aiService";
 import { hashPassword, verifyPassword, generateResetToken, getRolePermissions } from "./auth";
 
 // Custom auth middleware (for email/password authentication)
@@ -1240,6 +1243,145 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error deleting workflow:", error);
       res.status(500).json({ message: "Failed to delete workflow" });
+    }
+  });
+
+  // AI Provider and Settings routes
+  app.get('/api/ai/providers', isAuthenticated, async (req: any, res) => {
+    try {
+      const models = getAvailableModels();
+      res.json({
+        providers: [
+          { id: 'openai', name: 'OpenAI', models: models.openai.models, default: models.openai.default },
+          { id: 'gemini', name: 'Google Gemini', models: models.gemini.models, default: models.gemini.default },
+          { id: 'claude', name: 'Anthropic Claude', models: models.claude.models, default: models.claude.default },
+        ]
+      });
+    } catch (error) {
+      console.error("Error fetching AI providers:", error);
+      res.status(500).json({ message: "Failed to fetch AI providers" });
+    }
+  });
+
+  app.get('/api/ai/settings', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.session?.userId || req.user?.claims?.sub;
+      let settings = await storage.getUserAiSettings(userId);
+      
+      // Return default settings if none exist
+      if (!settings) {
+        const defaultSettings = {
+          id: '',
+          userId,
+          defaultProvider: 'openai',
+          defaultModel: 'gpt-5',
+          fallbackProvider: null,
+          fallbackModel: null,
+          openaiEnabled: true,
+          openaiApiKey: null,
+          claudeEnabled: false,
+          claudeApiKey: null,
+          geminiEnabled: false,
+          geminiApiKey: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        return res.json({
+          ...defaultSettings,
+          openaiApiKey: null,
+          claudeApiKey: null,
+          geminiApiKey: null,
+        });
+      }
+      
+      // Hide API keys in response (only show if set)
+      const response = {
+        ...settings,
+        openaiApiKey: settings.openaiApiKey ? '***configured***' : null,
+        claudeApiKey: settings.claudeApiKey ? '***configured***' : null,
+        geminiApiKey: settings.geminiApiKey ? '***configured***' : null,
+      };
+      
+      res.json(response);
+    } catch (error) {
+      console.error("Error fetching AI settings:", error);
+      res.status(500).json({ message: "Failed to fetch AI settings" });
+    }
+  });
+
+  app.post('/api/ai/settings', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.session?.userId || req.user?.claims?.sub;
+      const settingsData = insertAiSettingsSchema.parse({ ...req.body, userId });
+      
+      // Check if settings already exist
+      const existing = await storage.getUserAiSettings(userId);
+      if (existing) {
+        return res.status(409).json({ message: "AI settings already exist, use PUT to update" });
+      }
+      
+      const settings = await storage.createAiSettings(settingsData);
+      
+      // Hide API keys in response
+      const response = {
+        ...settings,
+        openaiApiKey: settings.openaiApiKey ? '***configured***' : null,
+        claudeApiKey: settings.claudeApiKey ? '***configured***' : null,
+        geminiApiKey: settings.geminiApiKey ? '***configured***' : null,
+      };
+      
+      res.json(response);
+    } catch (error) {
+      console.error("Error creating AI settings:", error);
+      res.status(500).json({ message: "Failed to create AI settings" });
+    }
+  });
+
+  app.put('/api/ai/settings', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.session?.userId || req.user?.claims?.sub;
+      const updates = updateAiSettingsSchema.parse(req.body);
+      
+      // Check if settings exist
+      let settings = await storage.getUserAiSettings(userId);
+      
+      if (!settings) {
+        // Create default settings if none exist
+        const defaultSettings = insertAiSettingsSchema.parse({
+          userId,
+          defaultProvider: 'openai',
+          defaultModel: 'gpt-5',
+          openaiEnabled: true,
+          ...updates,
+        });
+        settings = await storage.createAiSettings(defaultSettings);
+      } else {
+        settings = await storage.updateAiSettings(userId, updates);
+      }
+      
+      // Hide API keys in response
+      const response = {
+        ...settings,
+        openaiApiKey: settings.openaiApiKey ? '***configured***' : null,
+        claudeApiKey: settings.claudeApiKey ? '***configured***' : null,
+        geminiApiKey: settings.geminiApiKey ? '***configured***' : null,
+      };
+      
+      res.json(response);
+    } catch (error) {
+      console.error("Error updating AI settings:", error);
+      res.status(500).json({ message: "Failed to update AI settings" });
+    }
+  });
+
+  app.delete('/api/ai/settings', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.session?.userId || req.user?.claims?.sub;
+      await storage.deleteAiSettings(userId);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting AI settings:", error);
+      res.status(500).json({ message: "Failed to delete AI settings" });
     }
   });
 

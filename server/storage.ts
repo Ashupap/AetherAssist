@@ -12,6 +12,7 @@ import {
   teamMembers,
   teamChatbots,
   workflowTriggers,
+  aiSettings,
   type User,
   type UpsertUser,
   type InsertChatbot,
@@ -37,6 +38,9 @@ import {
   type TeamChatbot,
   type InsertWorkflowTrigger,
   type WorkflowTrigger,
+  type InsertAiSettings,
+  type UpdateAiSettings,
+  type AiSettings,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, count, avg, sql } from "drizzle-orm";
@@ -119,6 +123,12 @@ export interface IStorage {
   updateWorkflowTrigger(id: string, updates: Partial<InsertWorkflowTrigger>): Promise<WorkflowTrigger>;
   deleteWorkflowTrigger(id: string): Promise<void>;
   getActiveWorkflowTriggers(userId: string): Promise<WorkflowTrigger[]>;
+  
+  // AI Settings operations
+  getUserAiSettings(userId: string): Promise<AiSettings | undefined>;
+  createAiSettings(settings: InsertAiSettings): Promise<AiSettings>;
+  updateAiSettings(userId: string, updates: UpdateAiSettings): Promise<AiSettings>;
+  deleteAiSettings(userId: string): Promise<void>;
   
   // Webhook idempotency operations
   claimMessageProcessing(messageId: string, chatbotId: string, source: string): Promise<boolean>;
@@ -700,6 +710,30 @@ export class DatabaseStorage implements IStorage {
       resolutionRate: Math.round(resolutionRate),
       avgSatisfaction: Number(satisfactionResult.avg) || 0,
     };
+  }
+
+  // AI Settings operations
+  async getUserAiSettings(userId: string): Promise<AiSettings | undefined> {
+    const [settings] = await db.select().from(aiSettings).where(eq(aiSettings.userId, userId));
+    return settings;
+  }
+
+  async createAiSettings(settings: InsertAiSettings): Promise<AiSettings> {
+    const [newSettings] = await db.insert(aiSettings).values(settings).returning();
+    return newSettings;
+  }
+
+  async updateAiSettings(userId: string, updates: UpdateAiSettings): Promise<AiSettings> {
+    const [updated] = await db
+      .update(aiSettings)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(aiSettings.userId, userId))
+      .returning();
+    return updated;
+  }
+
+  async deleteAiSettings(userId: string): Promise<void> {
+    await db.delete(aiSettings).where(eq(aiSettings.userId, userId));
   }
 }
 
