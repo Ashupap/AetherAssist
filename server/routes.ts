@@ -37,11 +37,33 @@ import {
   loginSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
+  verifyEmailSchema,
+  resendVerificationSchema,
   insertAiSettingsSchema,
   updateAiSettingsSchema,
 } from "@shared/schema";
 import { getAvailableModels } from "./aiService";
-import { hashPassword, verifyPassword, generateResetToken, getRolePermissions } from "./auth";
+import { 
+  hashPassword, 
+  verifyPassword, 
+  generateResetToken,
+  generateEmailVerificationToken,
+  generateRefreshToken,
+  hashToken,
+  verifyTokenHash,
+  getResetTokenExpiry,
+  getEmailVerificationExpiry,
+  getRefreshTokenExpiry,
+  getRateLimitWindowStart,
+  getLockoutExpiry,
+  checkRateLimit,
+  checkAccountLock,
+  shouldLockAccount,
+  sanitizeUserForResponse,
+  getRolePermissions,
+  AUTH_CONFIG,
+} from "./auth";
+import { sendEmailVerification, sendPasswordResetEmail } from "./emailService";
 
 // Custom auth middleware (for email/password authentication)
 function requireAuth(req: any, res: any, next: any) {
@@ -150,8 +172,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Custom Auth Routes
-  app.post('/api/auth/register', async (req, res) => {
+  app.post('/api/auth/register', async (req: any, res) => {
     try {
+      const ipAddress = req.ip || req.connection?.remoteAddress || 'unknown';
+      
       // Validate request body with Zod
       const validationResult = registerSchema.safeParse(req.body);
       if (!validationResult.success) {
@@ -162,50 +186,77 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const { email, password, firstName, lastName } = validationResult.data;
 
+      // Check rate limiting for this IP
+      const recentAttempts = await storage.getRecentLoginAttempts(
+        email, 
+        ipAddress, 
+        getRateLimitWindowStart()
+      );
+      const rateLimitResult = checkRateLimit(recentAttempts.length, recentAttempts[0]?.attemptedAt || null);
+      
+      if (!rateLimitResult.allowed) {
+        return res.status(429).json({
+          message: rateLimitResult.message,
+          retryAfter: rateLimitResult.retryAfterSeconds,
+        });
+      }
+
       // Check if user already exists
       const existingUser = await storage.getUserByEmail(email);
       if (existingUser) {
-        // Provide helpful guidance for existing users
-        if (existingUser.authProvider === 'replit') {
-          return res.status(400).json({ 
-            message: "This email is already registered with Replit Auth. Please use the 'Continue with Replit' option to sign in." 
-          });
-        } else {
-          return res.status(400).json({ 
-            message: "Email already registered. Please sign in instead." 
-          });
-        }
+        // Record failed attempt
+        await storage.recordLoginAttempt({
+          email,
+          ipAddress,
+          success: false,
+        });
+        
+        return res.status(400).json({ 
+          message: "Email already registered. Please sign in instead." 
+        });
       }
 
       // Hash password and create user
       const passwordHash = await hashPassword(password);
+      const verificationToken = generateEmailVerificationToken();
+      
       const user = await storage.createUser({
         email,
-        firstName: firstName || '',
-        lastName: lastName || '',
+        firstName,
+        lastName,
         passwordHash,
         authProvider: 'custom',
-        emailVerified: true, // Auto-verify for now (add email verification later)
+        emailVerified: false,
+        emailVerificationToken: verificationToken,
+        emailVerificationExpiry: getEmailVerificationExpiry(),
       });
 
-      // Create session and ensure it's saved before responding
-      req.session!.userId = user.id;
-      await new Promise<void>((resolve, reject) => {
-        req.session!.save((err) => {
-          if (err) reject(err);
-          else resolve();
-        });
+      // Send verification email
+      await sendEmailVerification(email, firstName, verificationToken);
+
+      // Record successful registration
+      await storage.recordLoginAttempt({
+        email,
+        ipAddress,
+        success: true,
       });
 
-      res.json({ message: "Registration successful", user: { id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName } });
+      res.json({ 
+        message: "Registration successful. Please check your email to verify your account.",
+        requiresVerification: true,
+        user: sanitizeUserForResponse(user),
+      });
     } catch (error) {
       console.error("Error during registration:", error);
       res.status(500).json({ message: "Registration failed" });
     }
   });
 
-  app.post('/api/auth/login', async (req, res) => {
+  app.post('/api/auth/login', async (req: any, res) => {
     try {
+      const ipAddress = req.ip || req.connection?.remoteAddress || 'unknown';
+      const deviceInfo = req.headers['user-agent'] || 'unknown';
+      
       // Validate request body with Zod
       const validationResult = loginSchema.safeParse(req.body);
       if (!validationResult.success) {
@@ -214,27 +265,270 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      const { email, password } = validationResult.data;
+      const { email, password, rememberMe } = validationResult.data;
+
+      // Check rate limiting
+      const recentAttempts = await storage.getRecentLoginAttempts(
+        email,
+        ipAddress,
+        getRateLimitWindowStart()
+      );
+      const rateLimitResult = checkRateLimit(recentAttempts.length, recentAttempts[0]?.attemptedAt || null);
+      
+      if (!rateLimitResult.allowed) {
+        return res.status(429).json({
+          message: rateLimitResult.message,
+          retryAfter: rateLimitResult.retryAfterSeconds,
+        });
+      }
 
       // Find user by email
       const user = await storage.getUserByEmail(email);
       if (!user || !user.passwordHash) {
-        // Check if this is a Replit Auth user
-        if (user && user.authProvider === 'replit') {
-          return res.status(401).json({ 
-            message: "This account uses Replit Auth. Please use the 'Continue with Replit' option to sign in." 
-          });
-        }
+        await storage.recordLoginAttempt({ email, ipAddress, success: false });
         return res.status(401).json({ message: "Invalid email or password" });
+      }
+
+      // Check account lockout
+      const lockResult = checkAccountLock(
+        user.failedLoginAttempts || 0,
+        user.lockedUntil
+      );
+      
+      if (lockResult.locked) {
+        return res.status(423).json({
+          message: lockResult.message,
+          lockedUntil: lockResult.unlockTime,
+        });
       }
 
       // Verify password
       const isValid = await verifyPassword(password, user.passwordHash);
       if (!isValid) {
-        return res.status(401).json({ message: "Invalid email or password" });
+        await storage.recordLoginAttempt({ email, ipAddress, success: false });
+        
+        // Increment failed attempts
+        const failedAttempts = await storage.incrementFailedAttempts(user.id);
+        
+        // Check if account should be locked
+        if (shouldLockAccount(failedAttempts)) {
+          await storage.lockAccount(user.id, getLockoutExpiry());
+          return res.status(423).json({
+            message: `Too many failed attempts. Account locked for ${AUTH_CONFIG.LOCKOUT_DURATION_MINUTES} minutes.`,
+            lockedUntil: getLockoutExpiry(),
+          });
+        }
+        
+        return res.status(401).json({
+          message: "Invalid email or password",
+          remainingAttempts: AUTH_CONFIG.MAX_FAILED_ATTEMPTS - failedAttempts,
+        });
       }
 
-      // Create session and ensure it's saved before responding
+      // Check email verification
+      if (!user.emailVerified) {
+        return res.status(403).json({
+          message: "Please verify your email address before logging in.",
+          requiresVerification: true,
+          email: user.email,
+        });
+      }
+
+      // Successful login - reset failed attempts and update last login
+      await storage.resetFailedAttempts(user.id);
+      await storage.updateLastLogin(user.id, ipAddress);
+      await storage.recordLoginAttempt({ email, ipAddress, success: true });
+
+      // Create session
+      req.session!.userId = user.id;
+      
+      // Handle "Remember Me" with refresh token
+      let refreshTokenValue: string | undefined;
+      if (rememberMe) {
+        refreshTokenValue = generateRefreshToken();
+        const tokenHash = hashToken(refreshTokenValue);
+        
+        await storage.createRefreshToken({
+          userId: user.id,
+          tokenHash,
+          expiresAt: getRefreshTokenExpiry(),
+          deviceInfo,
+          ipAddress,
+        });
+        
+        // Set refresh token as httpOnly cookie
+        res.cookie('refreshToken', refreshTokenValue, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === 'production',
+          sameSite: 'strict',
+          maxAge: AUTH_CONFIG.REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60 * 1000,
+          path: '/api/auth',
+        });
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        req.session!.save((err) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
+
+      res.json({
+        message: "Login successful",
+        user: sanitizeUserForResponse(user),
+      });
+    } catch (error) {
+      console.error("Error during login:", error);
+      res.status(500).json({ message: "Login failed" });
+    }
+  });
+
+  app.post('/api/auth/logout', async (req: any, res) => {
+    try {
+      // Revoke refresh token if present
+      const refreshToken = req.cookies?.refreshToken;
+      if (refreshToken) {
+        const tokenHash = hashToken(refreshToken);
+        const storedToken = await storage.getRefreshTokenByHash(tokenHash);
+        if (storedToken) {
+          await storage.revokeRefreshToken(storedToken.id);
+        }
+        
+        // Clear the refresh token cookie
+        res.clearCookie('refreshToken', {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === 'production',
+          sameSite: 'strict',
+          path: '/api/auth',
+        });
+      }
+
+      // Destroy session
+      req.session?.destroy((err: any) => {
+        if (err) {
+          console.error("Error during logout:", err);
+          return res.status(500).json({ message: "Logout failed" });
+        }
+        res.json({ message: "Logout successful" });
+      });
+    } catch (error) {
+      console.error("Error during logout:", error);
+      res.status(500).json({ message: "Logout failed" });
+    }
+  });
+
+  // Email verification endpoints
+  app.post('/api/auth/verify-email', async (req, res) => {
+    try {
+      const validationResult = verifyEmailSchema.safeParse(req.body);
+      if (!validationResult.success) {
+        return res.status(400).json({
+          message: validationResult.error.errors[0]?.message || "Invalid input",
+        });
+      }
+
+      const { token } = validationResult.data;
+
+      // Find user by verification token
+      const user = await storage.getUserByVerificationToken(token);
+      if (!user) {
+        return res.status(400).json({
+          message: "Invalid or expired verification token",
+        });
+      }
+
+      // Verify the email
+      await storage.verifyUserEmail(user.id);
+
+      res.json({
+        message: "Email verified successfully. You can now log in.",
+        verified: true,
+      });
+    } catch (error) {
+      console.error("Error verifying email:", error);
+      res.status(500).json({ message: "Email verification failed" });
+    }
+  });
+
+  app.post('/api/auth/resend-verification', async (req, res) => {
+    try {
+      const validationResult = resendVerificationSchema.safeParse(req.body);
+      if (!validationResult.success) {
+        return res.status(400).json({
+          message: validationResult.error.errors[0]?.message || "Invalid input",
+        });
+      }
+
+      const { email } = validationResult.data;
+
+      const user = await storage.getUserByEmail(email);
+      
+      // Always return success to prevent email enumeration
+      if (user && !user.emailVerified) {
+        const verificationToken = generateEmailVerificationToken();
+        await storage.setEmailVerificationToken(
+          user.id,
+          verificationToken,
+          getEmailVerificationExpiry()
+        );
+        await sendEmailVerification(email, user.firstName || '', verificationToken);
+      }
+
+      res.json({
+        message: "If your email is registered, a verification link has been sent.",
+      });
+    } catch (error) {
+      console.error("Error resending verification:", error);
+      res.status(500).json({ message: "Failed to resend verification email" });
+    }
+  });
+
+  // Refresh token endpoint
+  app.post('/api/auth/refresh', async (req: any, res) => {
+    try {
+      const refreshToken = req.cookies?.refreshToken;
+      
+      if (!refreshToken) {
+        return res.status(401).json({ message: "No refresh token provided" });
+      }
+
+      const tokenHash = hashToken(refreshToken);
+      const storedToken = await storage.getRefreshTokenByHash(tokenHash);
+
+      if (!storedToken) {
+        return res.status(401).json({ message: "Invalid or expired refresh token" });
+      }
+
+      // Get user
+      const user = await storage.getUser(storedToken.userId);
+      if (!user) {
+        return res.status(401).json({ message: "User not found" });
+      }
+
+      // Revoke old token and create new one (token rotation)
+      await storage.revokeRefreshToken(storedToken.id);
+      
+      const newRefreshToken = generateRefreshToken();
+      const newTokenHash = hashToken(newRefreshToken);
+      
+      await storage.createRefreshToken({
+        userId: user.id,
+        tokenHash: newTokenHash,
+        expiresAt: getRefreshTokenExpiry(),
+        deviceInfo: storedToken.deviceInfo,
+        ipAddress: req.ip || req.connection?.remoteAddress || 'unknown',
+      });
+
+      // Set new refresh token cookie
+      res.cookie('refreshToken', newRefreshToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'strict',
+        maxAge: AUTH_CONFIG.REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60 * 1000,
+        path: '/api/auth',
+      });
+
+      // Create new session
       req.session!.userId = user.id;
       await new Promise<void>((resolve, reject) => {
         req.session!.save((err) => {
@@ -243,25 +537,43 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       });
 
-      res.json({ message: "Login successful", user: { id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName } });
+      res.json({
+        message: "Session refreshed",
+        user: sanitizeUserForResponse(user),
+      });
     } catch (error) {
-      console.error("Error during login:", error);
-      res.status(500).json({ message: "Login failed" });
+      console.error("Error refreshing session:", error);
+      res.status(500).json({ message: "Session refresh failed" });
     }
   });
 
-  app.post('/api/auth/logout', (req, res) => {
-    req.session?.destroy((err) => {
-      if (err) {
-        console.error("Error during logout:", err);
-        return res.status(500).json({ message: "Logout failed" });
-      }
-      res.json({ message: "Logout successful" });
-    });
+  // Revoke all sessions endpoint
+  app.post('/api/auth/revoke-all-sessions', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.session?.userId || req.user?.claims?.sub;
+      
+      // Revoke all refresh tokens for the user
+      await storage.revokeAllUserRefreshTokens(userId);
+      
+      // Clear current refresh token cookie
+      res.clearCookie('refreshToken', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'strict',
+        path: '/api/auth',
+      });
+
+      res.json({ message: "All sessions revoked successfully" });
+    } catch (error) {
+      console.error("Error revoking sessions:", error);
+      res.status(500).json({ message: "Failed to revoke sessions" });
+    }
   });
 
-  app.post('/api/auth/forgot-password', async (req, res) => {
+  app.post('/api/auth/forgot-password', async (req: any, res) => {
     try {
+      const ipAddress = req.ip || req.connection?.remoteAddress || 'unknown';
+      
       // Validate request body with Zod
       const validationResult = forgotPasswordSchema.safeParse(req.body);
       if (!validationResult.success) {
@@ -272,6 +584,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const { email } = validationResult.data;
 
+      // Check rate limiting
+      const recentAttempts = await storage.getRecentLoginAttempts(
+        email,
+        ipAddress,
+        getRateLimitWindowStart()
+      );
+      const rateLimitResult = checkRateLimit(recentAttempts.length, recentAttempts[0]?.attemptedAt || null);
+      
+      if (!rateLimitResult.allowed) {
+        return res.status(429).json({
+          message: rateLimitResult.message,
+          retryAfter: rateLimitResult.retryAfterSeconds,
+        });
+      }
+
       // Find user
       const user = await storage.getUserByEmail(email);
       
@@ -280,16 +607,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (user && user.authProvider === 'custom' && user.passwordHash) {
         // Generate reset token
         const resetToken = generateResetToken();
-        const expiresAt = new Date(Date.now() + 3600000); // 1 hour from now
+        const resetTokenHash = hashToken(resetToken);
+        const expiresAt = getResetTokenExpiry();
 
-        // Save token to database
-        await storage.setResetToken(user.id, resetToken, expiresAt);
+        // Save token hash to database (more secure)
+        await storage.setResetToken(user.id, resetToken, resetTokenHash, expiresAt);
 
-        // In production, send email with reset link
-        console.log(`Password reset token for ${email}: ${resetToken}`);
-        // TODO: Send email with reset link
-        // await sendPasswordResetEmail(user.email, resetToken);
+        // Send password reset email
+        await sendPasswordResetEmail(email, user.firstName || '', resetToken);
       }
+      
+      // Record attempt
+      await storage.recordLoginAttempt({
+        email,
+        ipAddress,
+        success: true, // Not tracking success/failure for password reset
+      });
       
       // Always return same message regardless of whether email exists
       res.json({ message: "If the email exists, a password reset link has been sent" });
@@ -299,8 +632,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/auth/reset-password', async (req, res) => {
+  app.post('/api/auth/reset-password', async (req: any, res) => {
     try {
+      const ipAddress = req.ip || req.connection?.remoteAddress || 'unknown';
+      
       // Validate request body with Zod
       const validationResult = resetPasswordSchema.safeParse(req.body);
       if (!validationResult.success) {
@@ -314,6 +649,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Find user by reset token (automatically checks expiry in storage method)
       const user = await storage.getUserByResetToken(token);
       if (!user) {
+        // Record failed attempt
+        await storage.recordLoginAttempt({
+          email: 'unknown',
+          ipAddress,
+          success: false,
+        });
         return res.status(400).json({ message: "Invalid or expired reset token" });
       }
 
@@ -323,8 +664,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Update password and clear reset token
       await storage.updateUserPassword(user.id, passwordHash);
       await storage.clearResetToken(user.id);
+      
+      // Revoke all refresh tokens for security (force re-login on all devices)
+      await storage.revokeAllUserRefreshTokens(user.id);
 
-      res.json({ message: "Password reset successful" });
+      res.json({ message: "Password reset successful. Please log in with your new password." });
     } catch (error) {
       console.error("Error during password reset:", error);
       res.status(500).json({ message: "Password reset failed" });

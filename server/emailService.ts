@@ -249,3 +249,249 @@ Escalation ID: ${escalation.id}
     return false;
   }
 }
+
+export async function sendEmailVerification(
+  email: string,
+  firstName: string,
+  verificationToken: string
+): Promise<boolean> {
+  const config = getEmailConfig();
+  const baseUrl = process.env.BASE_URL || 'http://localhost:5000';
+  const verificationLink = `${baseUrl}/verify-email?token=${verificationToken}`;
+  
+  if (!config) {
+    console.log(`[EMAIL] Verification email would be sent to ${email}`);
+    console.log(`[EMAIL] Verification link: ${verificationLink}`);
+    return true;
+  }
+
+  try {
+    const transporter = nodemailer.createTransport({
+      host: config.host,
+      port: config.port,
+      secure: config.secure,
+      auth: {
+        user: config.user,
+        pass: config.pass,
+      },
+    });
+
+    const mailOptions = {
+      from: `"${config.fromName}" <${config.fromEmail}>`,
+      to: email,
+      subject: 'Verify Your Email Address',
+      html: `
+        <!DOCTYPE html>
+        <html>
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <style>
+              body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; margin: 0; padding: 0; }
+              .container { max-width: 600px; margin: 0 auto; padding: 20px; }
+              .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; border-radius: 5px 5px 0 0; text-align: center; }
+              .header h1 { color: white; margin: 0; font-size: 24px; }
+              .content { background: white; padding: 30px; border: 1px solid #ddd; }
+              .footer { background: #f4f4f4; padding: 20px; border-radius: 0 0 5px 5px; font-size: 12px; color: #666; text-align: center; }
+              .button { 
+                display: inline-block; 
+                padding: 15px 30px; 
+                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                color: white; 
+                text-decoration: none; 
+                border-radius: 5px; 
+                margin: 20px 0;
+                font-weight: bold;
+              }
+              .code-box {
+                background: #f4f4f4;
+                padding: 15px;
+                border-radius: 5px;
+                font-family: monospace;
+                font-size: 14px;
+                word-break: break-all;
+                margin: 15px 0;
+              }
+            </style>
+          </head>
+          <body>
+            <div class="container">
+              <div class="header">
+                <h1>Welcome to Our Platform!</h1>
+              </div>
+              
+              <div class="content">
+                <p>Hi ${firstName || 'there'},</p>
+                
+                <p>Thank you for registering! Please verify your email address to complete your account setup.</p>
+                
+                <div style="text-align: center;">
+                  <a href="${verificationLink}" class="button">
+                    Verify Email Address
+                  </a>
+                </div>
+                
+                <p style="margin-top: 20px;">Or copy and paste this link into your browser:</p>
+                <div class="code-box">${verificationLink}</div>
+                
+                <p><strong>This link will expire in 24 hours.</strong></p>
+                
+                <p>If you didn't create an account, you can safely ignore this email.</p>
+              </div>
+              
+              <div class="footer">
+                <p>This is an automated message. Please do not reply to this email.</p>
+              </div>
+            </div>
+          </body>
+        </html>
+      `,
+      text: `
+Hi ${firstName || 'there'},
+
+Welcome to our platform! Please verify your email address by clicking the link below:
+
+${verificationLink}
+
+This link will expire in 24 hours.
+
+If you didn't create an account, you can safely ignore this email.
+      `.trim(),
+    };
+
+    await transporter.sendMail(mailOptions);
+    console.log(`Verification email sent to ${email}`);
+    return true;
+  } catch (error) {
+    console.error('Error sending verification email:', error);
+    return false;
+  }
+}
+
+export async function sendPasswordResetEmail(
+  email: string,
+  firstName: string,
+  resetToken: string
+): Promise<boolean> {
+  const config = getEmailConfig();
+  const baseUrl = process.env.BASE_URL || 'http://localhost:5000';
+  const resetLink = `${baseUrl}/reset-password?token=${resetToken}`;
+  
+  if (!config) {
+    console.log(`[EMAIL] Password reset email would be sent to ${email}`);
+    console.log(`[EMAIL] Reset link: ${resetLink}`);
+    return true;
+  }
+
+  try {
+    const transporter = nodemailer.createTransport({
+      host: config.host,
+      port: config.port,
+      secure: config.secure,
+      auth: {
+        user: config.user,
+        pass: config.pass,
+      },
+    });
+
+    const mailOptions = {
+      from: `"${config.fromName}" <${config.fromEmail}>`,
+      to: email,
+      subject: 'Reset Your Password',
+      html: `
+        <!DOCTYPE html>
+        <html>
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <style>
+              body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; margin: 0; padding: 0; }
+              .container { max-width: 600px; margin: 0 auto; padding: 20px; }
+              .header { background: #dc3545; padding: 30px; border-radius: 5px 5px 0 0; text-align: center; }
+              .header h1 { color: white; margin: 0; font-size: 24px; }
+              .content { background: white; padding: 30px; border: 1px solid #ddd; }
+              .footer { background: #f4f4f4; padding: 20px; border-radius: 0 0 5px 5px; font-size: 12px; color: #666; text-align: center; }
+              .button { 
+                display: inline-block; 
+                padding: 15px 30px; 
+                background: #dc3545;
+                color: white; 
+                text-decoration: none; 
+                border-radius: 5px; 
+                margin: 20px 0;
+                font-weight: bold;
+              }
+              .code-box {
+                background: #f4f4f4;
+                padding: 15px;
+                border-radius: 5px;
+                font-family: monospace;
+                font-size: 14px;
+                word-break: break-all;
+                margin: 15px 0;
+              }
+              .warning {
+                background: #fff3cd;
+                border: 1px solid #ffc107;
+                padding: 15px;
+                border-radius: 5px;
+                margin: 15px 0;
+              }
+            </style>
+          </head>
+          <body>
+            <div class="container">
+              <div class="header">
+                <h1>Password Reset Request</h1>
+              </div>
+              
+              <div class="content">
+                <p>Hi ${firstName || 'there'},</p>
+                
+                <p>We received a request to reset your password. Click the button below to create a new password:</p>
+                
+                <div style="text-align: center;">
+                  <a href="${resetLink}" class="button">
+                    Reset Password
+                  </a>
+                </div>
+                
+                <p style="margin-top: 20px;">Or copy and paste this link into your browser:</p>
+                <div class="code-box">${resetLink}</div>
+                
+                <div class="warning">
+                  <strong>⚠️ This link will expire in 1 hour.</strong>
+                </div>
+                
+                <p>If you didn't request a password reset, please ignore this email or contact support if you have concerns about your account security.</p>
+              </div>
+              
+              <div class="footer">
+                <p>This is an automated message. Please do not reply to this email.</p>
+                <p>For security reasons, this password reset link can only be used once.</p>
+              </div>
+            </div>
+          </body>
+        </html>
+      `,
+      text: `
+Hi ${firstName || 'there'},
+
+We received a request to reset your password. Click the link below to create a new password:
+
+${resetLink}
+
+This link will expire in 1 hour.
+
+If you didn't request a password reset, please ignore this email.
+      `.trim(),
+    };
+
+    await transporter.sendMail(mailOptions);
+    console.log(`Password reset email sent to ${email}`);
+    return true;
+  } catch (error) {
+    console.error('Error sending password reset email:', error);
+    return false;
+  }
+}

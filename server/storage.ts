@@ -13,6 +13,8 @@ import {
   teamChatbots,
   workflowTriggers,
   aiSettings,
+  refreshTokens,
+  loginAttempts,
   type User,
   type UpsertUser,
   type InsertChatbot,
@@ -41,9 +43,13 @@ import {
   type InsertAiSettings,
   type UpdateAiSettings,
   type AiSettings,
+  type InsertRefreshToken,
+  type RefreshToken,
+  type InsertLoginAttempt,
+  type LoginAttempt,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and, count, avg, sql } from "drizzle-orm";
+import { eq, desc, and, count, avg, sql, gte, lt } from "drizzle-orm";
 
 export interface IStorage {
   // User operations
@@ -52,9 +58,33 @@ export interface IStorage {
   upsertUser(user: UpsertUser): Promise<User>;
   createUser(user: UpsertUser & { passwordHash?: string }): Promise<User>;
   updateUserPassword(userId: string, passwordHash: string): Promise<void>;
-  setResetToken(userId: string, resetToken: string, expiresAt: Date): Promise<void>;
+  setResetToken(userId: string, resetToken: string, resetTokenHash: string, expiresAt: Date): Promise<void>;
   getUserByResetToken(resetToken: string): Promise<User | undefined>;
+  getUserByResetTokenHash(tokenHash: string): Promise<User | undefined>;
   clearResetToken(userId: string): Promise<void>;
+  
+  // Email verification operations
+  setEmailVerificationToken(userId: string, token: string, expiresAt: Date): Promise<void>;
+  getUserByVerificationToken(token: string): Promise<User | undefined>;
+  verifyUserEmail(userId: string): Promise<void>;
+  
+  // Account lockout operations
+  incrementFailedAttempts(userId: string): Promise<number>;
+  lockAccount(userId: string, lockedUntil: Date): Promise<void>;
+  resetFailedAttempts(userId: string): Promise<void>;
+  updateLastLogin(userId: string, ipAddress: string): Promise<void>;
+  
+  // Refresh token operations
+  createRefreshToken(token: InsertRefreshToken): Promise<RefreshToken>;
+  getRefreshTokenByHash(tokenHash: string): Promise<RefreshToken | undefined>;
+  revokeRefreshToken(tokenId: string): Promise<void>;
+  revokeAllUserRefreshTokens(userId: string): Promise<void>;
+  cleanupExpiredRefreshTokens(): Promise<void>;
+  
+  // Login attempt tracking (rate limiting)
+  recordLoginAttempt(attempt: InsertLoginAttempt): Promise<LoginAttempt>;
+  getRecentLoginAttempts(email: string, ipAddress: string, since: Date): Promise<LoginAttempt[]>;
+  cleanupOldLoginAttempts(before: Date): Promise<void>;
   
   // Chatbot operations
   getUserChatbots(userId: string): Promise<Chatbot[]>;
@@ -194,11 +224,12 @@ export class DatabaseStorage implements IStorage {
       .where(eq(users.id, userId));
   }
 
-  async setResetToken(userId: string, resetToken: string, expiresAt: Date): Promise<void> {
+  async setResetToken(userId: string, resetToken: string, resetTokenHash: string, expiresAt: Date): Promise<void> {
     await db
       .update(users)
       .set({ 
         resetToken,
+        resetTokenHash,
         resetTokenExpiry: expiresAt,
         updatedAt: new Date(),
       })
@@ -211,7 +242,17 @@ export class DatabaseStorage implements IStorage {
       .from(users)
       .where(and(
         eq(users.resetToken, resetToken),
-        // Token must not be expired
+        sql`${users.resetTokenExpiry} > NOW()`
+      ));
+    return user;
+  }
+
+  async getUserByResetTokenHash(tokenHash: string): Promise<User | undefined> {
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(and(
+        eq(users.resetTokenHash, tokenHash),
         sql`${users.resetTokenExpiry} > NOW()`
       ));
     return user;
@@ -222,10 +263,158 @@ export class DatabaseStorage implements IStorage {
       .update(users)
       .set({ 
         resetToken: null,
+        resetTokenHash: null,
         resetTokenExpiry: null,
         updatedAt: new Date(),
       })
       .where(eq(users.id, userId));
+  }
+
+  // Email verification operations
+  async setEmailVerificationToken(userId: string, token: string, expiresAt: Date): Promise<void> {
+    await db
+      .update(users)
+      .set({
+        emailVerificationToken: token,
+        emailVerificationExpiry: expiresAt,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId));
+  }
+
+  async getUserByVerificationToken(token: string): Promise<User | undefined> {
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(and(
+        eq(users.emailVerificationToken, token),
+        sql`${users.emailVerificationExpiry} > NOW()`
+      ));
+    return user;
+  }
+
+  async verifyUserEmail(userId: string): Promise<void> {
+    await db
+      .update(users)
+      .set({
+        emailVerified: true,
+        emailVerificationToken: null,
+        emailVerificationExpiry: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId));
+  }
+
+  // Account lockout operations
+  async incrementFailedAttempts(userId: string): Promise<number> {
+    const [result] = await db
+      .update(users)
+      .set({
+        failedLoginAttempts: sql`COALESCE(${users.failedLoginAttempts}, 0) + 1`,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId))
+      .returning({ failedLoginAttempts: users.failedLoginAttempts });
+    return result?.failedLoginAttempts || 0;
+  }
+
+  async lockAccount(userId: string, lockedUntil: Date): Promise<void> {
+    await db
+      .update(users)
+      .set({
+        lockedUntil,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId));
+  }
+
+  async resetFailedAttempts(userId: string): Promise<void> {
+    await db
+      .update(users)
+      .set({
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId));
+  }
+
+  async updateLastLogin(userId: string, ipAddress: string): Promise<void> {
+    await db
+      .update(users)
+      .set({
+        lastLoginAt: new Date(),
+        lastLoginIp: ipAddress,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId));
+  }
+
+  // Refresh token operations
+  async createRefreshToken(token: InsertRefreshToken): Promise<RefreshToken> {
+    const [refreshToken] = await db
+      .insert(refreshTokens)
+      .values(token)
+      .returning();
+    return refreshToken;
+  }
+
+  async getRefreshTokenByHash(tokenHash: string): Promise<RefreshToken | undefined> {
+    const [token] = await db
+      .select()
+      .from(refreshTokens)
+      .where(and(
+        eq(refreshTokens.tokenHash, tokenHash),
+        eq(refreshTokens.isRevoked, false),
+        sql`${refreshTokens.expiresAt} > NOW()`
+      ));
+    return token;
+  }
+
+  async revokeRefreshToken(tokenId: string): Promise<void> {
+    await db
+      .update(refreshTokens)
+      .set({ isRevoked: true })
+      .where(eq(refreshTokens.id, tokenId));
+  }
+
+  async revokeAllUserRefreshTokens(userId: string): Promise<void> {
+    await db
+      .update(refreshTokens)
+      .set({ isRevoked: true })
+      .where(eq(refreshTokens.userId, userId));
+  }
+
+  async cleanupExpiredRefreshTokens(): Promise<void> {
+    await db
+      .delete(refreshTokens)
+      .where(sql`${refreshTokens.expiresAt} < NOW()`);
+  }
+
+  // Login attempt tracking (rate limiting)
+  async recordLoginAttempt(attempt: InsertLoginAttempt): Promise<LoginAttempt> {
+    const [loginAttempt] = await db
+      .insert(loginAttempts)
+      .values(attempt)
+      .returning();
+    return loginAttempt;
+  }
+
+  async getRecentLoginAttempts(email: string, ipAddress: string, since: Date): Promise<LoginAttempt[]> {
+    return await db
+      .select()
+      .from(loginAttempts)
+      .where(and(
+        sql`(${loginAttempts.email} = ${email} OR ${loginAttempts.ipAddress} = ${ipAddress})`,
+        gte(loginAttempts.attemptedAt, since)
+      ))
+      .orderBy(desc(loginAttempts.attemptedAt));
+  }
+
+  async cleanupOldLoginAttempts(before: Date): Promise<void> {
+    await db
+      .delete(loginAttempts)
+      .where(lt(loginAttempts.attemptedAt, before));
   }
 
   // Chatbot operations
