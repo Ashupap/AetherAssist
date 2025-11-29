@@ -1,13 +1,27 @@
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { users } from "@shared/schema";
 
 type User = typeof users.$inferSelect;
 
 export default function Sidebar() {
-  const [location] = useLocation();
+  const [location, setLocation] = useLocation();
   const { user } = useAuth();
   const typedUser = user as User | undefined;
+
+  const handleLogout = async () => {
+    try {
+      await apiRequest("POST", "/api/auth/logout");
+      queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
+      setLocation("/login");
+    } catch (error) {
+      console.error("Logout failed:", error);
+      // Still clear query cache and redirect even if server logout fails
+      queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
+      setLocation("/login");
+    }
+  };
 
   const menuItems = [
     { path: "/", icon: "fas fa-tachometer-alt", label: "Dashboard" },
@@ -68,7 +82,7 @@ export default function Sidebar() {
             </div>
           </div>
           <button 
-            onClick={() => window.location.href = '/api/logout'}
+            onClick={handleLogout}
             className="w-full px-3 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors"
             data-testid="button-logout"
           >

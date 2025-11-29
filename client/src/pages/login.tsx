@@ -22,6 +22,7 @@ export default function Login() {
   const [requiresVerification, setRequiresVerification] = useState(false);
   const [verificationEmail, setVerificationEmail] = useState("");
   const [remainingAttempts, setRemainingAttempts] = useState<number | null>(null);
+  const [loginError, setLoginError] = useState<string | null>(null);
 
   const form = useForm<z.infer<typeof loginSchema>>({
     resolver: zodResolver(loginSchema),
@@ -58,6 +59,7 @@ export default function Login() {
       setLocation("/");
     },
     onError: (error: Error) => {
+      setLoginError(error.message);
       toast({
         title: "Login failed",
         description: error.message,
@@ -162,8 +164,19 @@ export default function Login() {
           </CardDescription>
         </CardHeader>
         <Form {...form}>
-          <form onSubmit={form.handleSubmit((data) => loginMutation.mutate(data))}>
+          <form onSubmit={form.handleSubmit((data) => {
+            setLoginError(null);
+            loginMutation.mutate(data);
+          })}>
             <CardContent className="space-y-4">
+              {loginError && (
+                <Alert variant="destructive" data-testid="alert-login-error">
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertDescription data-testid="text-login-error">
+                    {loginError}
+                  </AlertDescription>
+                </Alert>
+              )}
               {remainingAttempts !== null && remainingAttempts <= 2 && (
                 <Alert variant="destructive">
                   <AlertCircle className="h-4 w-4" />
